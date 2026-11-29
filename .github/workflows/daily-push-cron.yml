@@ -17,7 +17,7 @@ jobs:
       - name: Trigger Send-Push-Notification Edge Function
         env:
           SUPABASE_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          DEFAULT_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF6aWltdGpoYm5wd3diam1qbGNmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU1MzM1OTYsImV4cCI6MjA4MTEwOTU5Nn0.XGEUFsYzqNy20f8EJUaoNbrysclCdgoKu4JabZPvnJA"
+          DEFAULT_KEY: "sb_publishable_pvEinEdggSIgILHiSc3uWw_GcPd4J09"
         run: |
           KEY="${SUPABASE_KEY:-$DEFAULT_KEY}"
           echo "Dispatching SmartFit AI push notifications..."
