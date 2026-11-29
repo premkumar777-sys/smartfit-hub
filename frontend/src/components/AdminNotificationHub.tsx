@@ -29,6 +29,7 @@ import {
   getPushNotificationStats,
   broadcastPushToAllUsers,
   triggerDailyCronPush,
+  subscribeToPush,
 } from "@/lib/pushNotifications";
 
 const ADMIN_EMAILS = [
@@ -81,6 +82,8 @@ export function AdminNotificationHub({ open, onOpenChange }: AdminNotificationHu
   });
 
   const [isAdminUser, setIsAdminUser] = useState<boolean | null>(null);
+  const [deviceEnrolled, setDeviceEnrolled] = useState<boolean>(false);
+  const [enrolling, setEnrolling] = useState(false);
   const [loadingStats, setLoadingStats] = useState(false);
   const [sending, setSending] = useState(false);
   const [cronRunning, setCronRunning] = useState(false);
@@ -92,6 +95,41 @@ export function AdminNotificationHub({ open, onOpenChange }: AdminNotificationHu
 
   // Result state
   const [lastDispatchResult, setLastDispatchResult] = useState<any>(null);
+
+  const checkDeviceEnrollment = async () => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      if (Notification.permission === "granted" && "serviceWorker" in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          const sub = await reg.pushManager.getSubscription();
+          setDeviceEnrolled(Boolean(sub));
+        } catch (_) {
+          setDeviceEnrolled(false);
+        }
+      } else {
+        setDeviceEnrolled(false);
+      }
+    }
+  };
+
+  const handleEnrollDevice = async () => {
+    setEnrolling(true);
+    try {
+      const { data } = await supabase.auth.getUser();
+      const res = await subscribeToPush(data.user?.id || null);
+      if (res.success) {
+        setDeviceEnrolled(true);
+        toast.success("This device is now registered to receive push notifications!");
+        await fetchStats();
+      } else {
+        toast.error("Enrollment failed", { description: res.error || "Permission denied in browser settings." });
+      }
+    } catch (err: any) {
+      toast.error("Error", { description: err.message });
+    } finally {
+      setEnrolling(false);
+    }
+  };
 
   const fetchStats = async () => {
     setLoadingStats(true);
@@ -114,6 +152,7 @@ export function AdminNotificationHub({ open, onOpenChange }: AdminNotificationHu
         setIsAdminUser(isAdm);
         if (isAdm) {
           fetchStats();
+          checkDeviceEnrollment();
           setLastDispatchResult(null);
         }
       });
@@ -220,6 +259,34 @@ export function AdminNotificationHub({ open, onOpenChange }: AdminNotificationHu
           </div>
         ) : (
           <>
+            {/* Device Enrollment Bar */}
+            <div className="my-3 flex items-center justify-between p-3 rounded-xl border border-white/10 bg-white/[0.03]">
+              <div className="flex items-center gap-2 text-xs">
+                {deviceEnrolled ? (
+                  <>
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#00FF9C] shadow-[0_0_8px_#00FF9C] animate-pulse" />
+                    <span className="text-white/90 font-medium">This device is active and enrolled for notifications</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" />
+                    <span className="text-white/70">This device is not yet enrolled to receive pushes</span>
+                  </>
+                )}
+              </div>
+              {!deviceEnrolled && (
+                <Button
+                  size="sm"
+                  type="button"
+                  onClick={handleEnrollDevice}
+                  disabled={enrolling}
+                  className="h-8 text-xs bg-[#00FF9C] hover:bg-[#00e58a] text-black font-extrabold px-3 cursor-pointer shadow-[0_0_15px_rgba(0,255,156,0.3)]"
+                >
+                  {enrolling ? "Enrolling…" : "Enroll This Device"}
+                </Button>
+              )}
+            </div>
+
             {/* Live Counters */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 my-4">
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">

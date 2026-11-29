@@ -87,7 +87,15 @@ async function dispatchPushToDevice(subscription: any, payload: PushPayload) {
     return { success: true, statusCode: response.statusCode };
   } catch (err: any) {
     console.error("[send-push-notification] Dispatch error:", err?.statusCode, err?.message);
-    const isExpired = err?.statusCode === 404 || err?.statusCode === 410;
+    const isExpired =
+      err?.statusCode === 404 ||
+      err?.statusCode === 410 ||
+      err?.statusCode === 400 ||
+      err?.code === "ENOTFOUND" ||
+      subscription?.endpoint?.includes("test.fcm.googleapis.com") ||
+      err?.message?.includes("ENOTFOUND") ||
+      err?.message?.includes("404") ||
+      err?.message?.includes("410");
     return {
       success: false,
       statusCode: err?.statusCode || 500,
@@ -142,6 +150,19 @@ serve(async (req: Request): Promise<Response> => {
       );
     }
 
+    // Action: Clean up dummy/test verification tokens
+    if (action === "cleanup_test") {
+      const { data: deleted, error: delErr } = await supabase
+        .from("user_push_subscriptions")
+        .delete()
+        .ilike("endpoint", "%test%");
+
+      return new Response(
+        JSON.stringify({ success: !delErr, deleted, error: delErr?.message }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     // Action 1: Broadcast to ALL users who have installed the app
     if (action === "broadcast") {
       let query = supabase.from("user_push_subscriptions").select("id, user_id, subscription, endpoint, days_inactive, streak_reminders_enabled");
@@ -167,6 +188,13 @@ serve(async (req: Request): Promise<Response> => {
 
       for (const sub of (subscriptions || [])) {
         if (!sub.subscription) continue;
+
+        // Auto-purge any dummy test endpoints from earlier verification
+        if (sub.endpoint?.includes("test.fcm.googleapis.com") || sub.endpoint?.includes("test-verification-token")) {
+          await supabase.from("user_push_subscriptions").delete().eq("id", sub.id);
+          expiredPruned++;
+          continue;
+        }
 
         let athleteName = "Athlete";
         if (sub.user_id) {
@@ -327,6 +355,13 @@ serve(async (req: Request): Promise<Response> => {
 
       for (const sub of (subscriptions || [])) {
         if (!sub.subscription) continue;
+
+        // Auto-purge any dummy test endpoints from earlier verification
+        if (sub.endpoint?.includes("test.fcm.googleapis.com") || sub.endpoint?.includes("test-verification-token")) {
+          await supabase.from("user_push_subscriptions").delete().eq("id", sub.id);
+          expiredPruned++;
+          continue;
+        }
 
         // Skip if notified in the last 20 hours
         if (sub.last_notified_at && new Date(sub.last_notified_at) > oneDayAgo) {
