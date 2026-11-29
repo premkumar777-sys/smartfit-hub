@@ -110,6 +110,15 @@ export default function Settings() {
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [broadcastHubOpen, setBroadcastHubOpen] = useState(false);
 
+  // Admin access validation (Restricted strictly to Boss)
+  const ADMIN_EMAILS = [
+    'eslavathpremkumar17@gmail.com',
+    '24r01a66t7@cmrithyderabad.edu.in'
+  ];
+  const isAdmin = Boolean(
+    authUser?.email && ADMIN_EMAILS.some((e) => e.toLowerCase() === authUser.email?.toLowerCase())
+  );
+
   // Dialog states
   const [goalModalOpen, setGoalModalOpen] = useState(false);
   const [activityModalOpen, setActivityModalOpen] = useState(false);
@@ -665,27 +674,29 @@ export default function Settings() {
               </>
             )}
 
-            {/* Admin Broadcast Hub Trigger */}
-            <div className="flex items-center justify-between p-4 min-h-[56px] bg-emerald-500/[0.04] border-t border-neutral-100 dark:border-neutral-800">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#00FF9C]/10 text-[#00FF9C] flex items-center justify-center shrink-0">
-                  <Sparkles className="w-4 h-4" />
+            {/* Admin Broadcast Hub Trigger (Strictly restricted to Boss / Admin) */}
+            {isAdmin && (
+              <div className="flex items-center justify-between p-4 min-h-[56px] bg-emerald-500/[0.04] border-t border-neutral-100 dark:border-neutral-800">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-[#00FF9C]/10 text-[#00FF9C] flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="font-bold text-xs leading-snug text-neutral-900 dark:text-white">Admin Broadcast Hub</p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Blast instant push alerts to all installed devices
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="font-bold text-xs leading-snug text-neutral-900 dark:text-white">Broadcast to All Users</p>
-                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                    Blast instant push alerts to all installed devices
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setBroadcastHubOpen(true)}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#00FF9C] hover:bg-[#00e58a] text-black text-xs font-black transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
+                >
+                  Broadcast Hub
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setBroadcastHubOpen(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-[#00FF9C] hover:bg-[#00e58a] text-black text-xs font-black transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
-              >
-                Broadcast Hub
-              </button>
-            </div>
+            )}
           </div>
         </section>
 
