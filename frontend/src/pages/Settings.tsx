@@ -41,6 +41,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useSubscription } from "@/hooks/useSubscription";
 import { cn } from "@/lib/utils";
 import { DesktopSidebar } from "@/components/DesktopSidebar";
+import { AdminNotificationHub } from "@/components/AdminNotificationHub";
 
 interface UserPreferences {
   units?: "metric" | "imperial";
@@ -107,6 +108,7 @@ export default function Settings() {
     sendTest: sendTestPush,
   } = usePushNotifications(authUser?.id, profile?.full_name || profile?.username || "Athlete");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [broadcastHubOpen, setBroadcastHubOpen] = useState(false);
 
   // Dialog states
   const [goalModalOpen, setGoalModalOpen] = useState(false);
@@ -662,6 +664,28 @@ export default function Settings() {
                 </div>
               </>
             )}
+
+            {/* Admin Broadcast Hub Trigger */}
+            <div className="flex items-center justify-between p-4 min-h-[56px] bg-emerald-500/[0.04] border-t border-neutral-100 dark:border-neutral-800">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#00FF9C]/10 text-[#00FF9C] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="font-bold text-xs leading-snug text-neutral-900 dark:text-white">Broadcast to All Users</p>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Blast instant push alerts to all installed devices
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBroadcastHubOpen(true)}
+                className="px-3.5 py-1.5 rounded-xl bg-[#00FF9C] hover:bg-[#00e58a] text-black text-xs font-black transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
+              >
+                Broadcast Hub
+              </button>
+            </div>
           </div>
         </section>
 
@@ -1223,6 +1247,9 @@ export default function Settings() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Admin Push Notification Hub */}
+      <AdminNotificationHub open={broadcastHubOpen} onOpenChange={setBroadcastHubOpen} />
     </div>
   );
 }

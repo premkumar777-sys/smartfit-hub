@@ -1,7 +1,8 @@
 -- SmartFit AI: User Push Subscriptions & Background Notifications Schema
 CREATE TABLE IF NOT EXISTS public.user_push_subscriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL,
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
     subscription JSONB NOT NULL,
     preferred_time TEXT DEFAULT '18:30',
     timezone TEXT DEFAULT 'UTC',
@@ -10,25 +11,33 @@ CREATE TABLE IF NOT EXISTS public.user_push_subscriptions (
     last_notified_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
-    CONSTRAINT unique_user_push_subscription UNIQUE (user_id)
+    CONSTRAINT unique_user_push_endpoint UNIQUE (endpoint)
 );
 
 -- Enable Row Level Security
 ALTER TABLE public.user_push_subscriptions ENABLE ROW LEVEL SECURITY;
 
--- Allow authenticated users to view and manage their own push subscription
+-- Allow anon and authenticated users to insert their push subscriptions
+CREATE POLICY "Allow anon and authenticated insert"
+    ON public.user_push_subscriptions
+    FOR INSERT
+    TO anon, authenticated
+    WITH CHECK (true);
+
+-- Allow anon and authenticated users to update their push subscriptions
+CREATE POLICY "Allow anon and authenticated update"
+    ON public.user_push_subscriptions
+    FOR UPDATE
+    TO anon, authenticated
+    USING (true)
+    WITH CHECK (true);
+
+-- Allow selecting own subscription
 CREATE POLICY "Users can view their own push subscription"
     ON public.user_push_subscriptions
     FOR SELECT
-    TO authenticated
-    USING (auth.uid() = user_id);
-
-CREATE POLICY "Users can insert/update their own push subscription"
-    ON public.user_push_subscriptions
-    FOR ALL
-    TO authenticated
-    USING (auth.uid() = user_id)
-    WITH CHECK (auth.uid() = user_id);
+    TO anon, authenticated
+    USING (auth.uid() = user_id OR user_id IS NULL);
 
 -- Allow service role full access for cron jobs and notification dispatcher
 CREATE POLICY "Service role full access to push subscriptions"
@@ -38,9 +47,12 @@ CREATE POLICY "Service role full access to push subscriptions"
     USING (true)
     WITH CHECK (true);
 
--- Index for cron lookup by reminder time
+-- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_user_push_preferred_time
     ON public.user_push_subscriptions(preferred_time);
 
 CREATE INDEX IF NOT EXISTS idx_user_push_user_id
     ON public.user_push_subscriptions(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_user_push_endpoint
+    ON public.user_push_subscriptions(endpoint);

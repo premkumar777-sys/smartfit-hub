@@ -42,7 +42,7 @@ export function NotificationPermissionModal() {
       path === "/reset-password";
     if (isExcluded) return;
 
-    // Check user session
+    // Check user session (support both authenticated athletes & guest/installed app users)
     supabase.auth.getSession().then(({ data }) => {
       const sessionUser = data.session?.user;
       if (sessionUser) {
@@ -52,13 +52,16 @@ export function NotificationPermissionModal() {
           sessionUser.user_metadata?.username ||
           "Athlete";
         setUserName(name);
-
-        // Delay popup by 2.5 seconds so user has time to orient themselves
-        const timer = setTimeout(() => {
-          setIsOpen(true);
-        }, 2500);
-        return () => clearTimeout(timer);
+      } else {
+        setUserId(null);
+        setUserName("Athlete");
       }
+
+      // Delay popup by 2.5 seconds so user has time to orient themselves
+      const timer = setTimeout(() => {
+        setIsOpen(true);
+      }, 2500);
+      return () => clearTimeout(timer);
     });
   }, [location.pathname]);
 

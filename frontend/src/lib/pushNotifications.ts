@@ -97,18 +97,20 @@ export async function subscribeToPush(
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(subscriptionData));
     localStorage.setItem(LOCAL_REMINDER_TIME_KEY, preferredTime);
 
-    // Sync to Supabase if authenticated
-    if (userId) {
+    // Sync to Supabase for all installed devices (both authenticated and guest athletes)
+    const endpoint = subscriptionData.endpoint;
+    if (endpoint) {
       try {
         await supabase.from("user_push_subscriptions").upsert(
           {
-            user_id: userId,
+            endpoint,
+            user_id: userId || null,
             subscription: subscriptionData,
             preferred_time: preferredTime,
             streak_reminders_enabled: true,
             updated_at: new Date().toISOString(),
           },
-          { onConflict: "user_id" }
+          { onConflict: "endpoint" }
         );
       } catch (dbErr) {
         console.warn("Could not sync push subscription to Supabase:", dbErr);
@@ -135,9 +137,15 @@ export async function unsubscribeFromPush(userId?: string | null): Promise<boole
       await subscription.unsubscribe();
     }
 
+    const endpoint = subscription?.endpoint;
     localStorage.removeItem(LOCAL_STORAGE_KEY);
 
-    if (userId) {
+    if (endpoint) {
+      await supabase
+        .from("user_push_subscriptions")
+        .update({ streak_reminders_enabled: false, updated_at: new Date().toISOString() })
+        .eq("endpoint", endpoint);
+    } else if (userId) {
       await supabase
         .from("user_push_subscriptions")
         .update({ streak_reminders_enabled: false, updated_at: new Date().toISOString() })
@@ -294,4 +302,114 @@ export async function triggerTestNotification(name: string = "Athlete"): Promise
   }
 
   return false;
+}
+
+/**
+ * Fetch push notification analytics (Total installed devices & active subscribers)
+ */
+export async function getPushNotificationStats(): Promise<{
+  totalSubscribers: number;
+  activeSubscribers: number;
+  tableReady: boolean;
+  error?: string | null;
+}> {
+  try {
+    const { data, error } = await supabase.functions.invoke("send-push-notification", {
+      body: { action: "stats" },
+    });
+
+    if (error || !data) {
+      // Fallback direct table query if Edge Function returned error
+      const { count: total } = await supabase
+        .from("user_push_subscriptions")
+        .select("id", { count: "exact", head: true });
+
+      const { count: active } = await supabase
+        .from("user_push_subscriptions")
+        .select("id", { count: "exact", head: true })
+        .eq("streak_reminders_enabled", true);
+
+      return {
+        totalSubscribers: total || 0,
+        activeSubscribers: active || 0,
+        tableReady: true,
+      };
+    }
+
+    return data;
+  } catch (err: any) {
+    return {
+      totalSubscribers: 0,
+      activeSubscribers: 0,
+      tableReady: false,
+      error: err.message,
+    };
+  }
+}
+
+/**
+ * Broadcast an instant push notification to ALL users who installed the app
+ */
+export async function broadcastPushToAllUsers(options: {
+  title?: string;
+  body?: string;
+  targetUrl?: string;
+  ignorePreferences?: boolean;
+}): Promise<{
+  success: boolean;
+  totalSubscribers?: number;
+  sentCount?: number;
+  failedCount?: number;
+  expiredPruned?: number;
+  error?: string;
+}> {
+  try {
+    const { data, error } = await supabase.functions.invoke("send-push-notification", {
+      body: {
+        action: "broadcast",
+        customTitle: options.title,
+        customBody: options.body,
+        targetUrl: options.targetUrl || "/app/today",
+        ignorePreferences: options.ignorePreferences ?? true,
+      },
+    });
+
+    if (error) {
+      throw new Error(error.message || "Failed to broadcast notifications");
+    }
+
+    return data;
+  } catch (err: any) {
+    console.error("Broadcast push error:", err);
+    return {
+      success: false,
+      error: err.message || "Broadcast dispatch failed",
+    };
+  }
+}
+
+/**
+ * Manually trigger the daily cron push algorithm
+ */
+export async function triggerDailyCronPush(): Promise<{
+  success: boolean;
+  processedCount?: number;
+  error?: string;
+}> {
+  try {
+    const { data, error } = await supabase.functions.invoke("send-push-notification", {
+      body: { action: "daily_cron" },
+    });
+
+    if (error) {
+      throw new Error(error.message || "Failed to trigger cron");
+    }
+
+    return data;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err.message,
+    };
+  }
 }
