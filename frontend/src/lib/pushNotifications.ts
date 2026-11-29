@@ -413,3 +413,51 @@ export async function triggerDailyCronPush(): Promise<{
     };
   }
 }
+
+/**
+ * Automatically sync existing push subscription from browser cache/serviceWorker to Supabase
+ * Runs silently on app boot so users who already granted permission are instantly registered in Supabase
+ */
+export async function syncExistingPushSubscription(): Promise<void> {
+  if (typeof window === "undefined" || !isPushSupported()) return;
+  if (getNotificationPermission() !== "granted") return;
+
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+
+    // If permission is already granted but no subscription object, subscribe using public VAPID key
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+    }
+
+    if (subscription) {
+      const subscriptionData = subscription.toJSON();
+      const endpoint = subscriptionData.endpoint;
+
+      if (endpoint) {
+        // Fetch current session if available
+        const { data } = await supabase.auth.getSession();
+        const userId = data?.session?.user?.id || null;
+
+        await supabase.from("user_push_subscriptions").upsert(
+          {
+            endpoint,
+            user_id: userId,
+            subscription: subscriptionData,
+            preferred_time: getPreferredReminderTime(),
+            streak_reminders_enabled: true,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "endpoint" }
+        );
+        console.log("Push subscription auto-synced to Supabase for installed device.");
+      }
+    }
+  } catch (err) {
+    console.warn("Silent push subscription auto-sync skipped:", err);
+  }
+}

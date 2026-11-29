@@ -66,7 +66,7 @@ import { BottomNavigation } from "@/components/BottomNavigation";
 import { PwaMobileWrapper } from "@/components/PwaMobileWrapper";
 import { usePreventZoom } from "@/hooks/usePreventZoom";
 import { useAndroidBackButton } from "@/hooks/useAndroidBackButton";
-import { initLocalNotificationScheduler } from "@/lib/pushNotifications";
+import { initLocalNotificationScheduler, syncExistingPushSubscription } from "@/lib/pushNotifications";
 import { NotificationPermissionModal } from "@/components/NotificationPermissionModal";
 
 const queryClient = new QueryClient();
@@ -81,9 +81,10 @@ const AppContent = () => {
   // Handle Android hardware back button and gestures cleanly across routes & dialogs
   useAndroidBackButton();
 
-  // Initialize background local notification scheduler for scheduled daily workout reminders
+  // Initialize background local notification scheduler & auto-sync existing push subscriptions to Supabase
   useEffect(() => {
     initLocalNotificationScheduler();
+    syncExistingPushSubscription();
   }, []);
 
   // Send route change updates to parent PWA frame when running inside the PWA iframe
