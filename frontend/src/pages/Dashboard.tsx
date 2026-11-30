@@ -635,7 +635,7 @@ export default function Dashboard() {
         {/* Card 6: 1-on-1 Coaching */}
         <button
           type="button"
-          onClick={() => navigate("/pro-coaching")}
+          onClick={() => navigate("/online-coaching")}
           className="bg-white dark:bg-[#181D1A] rounded-2xl p-4 shadow-xs border border-emerald-950/5 dark:border-neutral-800 flex items-start gap-3.5 text-left hover:border-emerald-500/30 transition-colors group cursor-pointer"
         >
           <div className="w-11 h-11 rounded-xl bg-[#EAF5EE] dark:bg-[#1E2D24] text-[#1F7A5A] dark:text-[#4CC38A] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">

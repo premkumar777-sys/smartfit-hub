@@ -207,6 +207,12 @@ const AppContent = () => {
               <Route path="/gym-analytics/ai" element={<GymAnalytics />} />
               <Route path="/trainer-tools" element={<TrainerTools />} />
               <Route path="/online-coaching" element={<OnlineCoaching />} />
+              <Route path="/pro-coaching" element={<OnlineCoaching />} />
+              <Route path="/coaching" element={<OnlineCoaching />} />
+              <Route path="/one-on-one" element={<OnlineCoaching />} />
+              <Route path="/app/coaching" element={<OnlineCoaching />} />
+              <Route path="/app/online-coaching" element={<OnlineCoaching />} />
+              <Route path="/app/pro-coaching" element={<OnlineCoaching />} />
               <Route path="/become-a-coach" element={<BecomeCoach />} />
               <Route path="/become-coach" element={<BecomeCoach />} />
               <Route path="/features" element={<AIWorkout />} />
