@@ -361,15 +361,13 @@ const WorkoutSession = () => {
         activeExercise: Exercise
     ): boolean => {
         const MIN_CONFIDENCE = 0.25;
-        const isMirrored = facingMode === "user";
-        const mirror = (x: number) => (isMirrored ? canvasWidth - x : x);
 
-        // Check if sufficient keypoints are visible
+        // Check if sufficient keypoints are visible (at least 4 keypoints like shoulders + hips)
         const validKps = keypoints.filter((k) => (k.score ?? 0) >= MIN_CONFIDENCE);
-        const isBodyVisible = validKps.length >= 6;
+        const isBodyVisible = validKps.length >= 4;
 
         if (!isBodyVisible) {
-            // Subtle, sleek corner alignment brackets instead of aggressive screaming red borders
+            // Subtle, sleek corner alignment brackets
             ctx.save();
             ctx.strokeStyle = "rgba(0, 255, 156, 0.3)";
             ctx.lineWidth = 2.5;
@@ -386,7 +384,7 @@ const WorkoutSession = () => {
             return false;
         }
 
-        // 1. Semi-transparent Torso Muscle Core
+        // 1. Semi-transparent Torso Muscle Core Shield
         const lSho = keypoints.find((k) => k.name === "left_shoulder");
         const rSho = keypoints.find((k) => k.name === "right_shoulder");
         const lHip = keypoints.find((k) => k.name === "left_hip");
@@ -401,10 +399,10 @@ const WorkoutSession = () => {
         ) {
             ctx.save();
             ctx.beginPath();
-            ctx.moveTo(mirror(lSho.x), lSho.y);
-            ctx.lineTo(mirror(rSho.x), rSho.y);
-            ctx.lineTo(mirror(rHip.x), rHip.y);
-            ctx.lineTo(mirror(lHip.x), lHip.y);
+            ctx.moveTo(lSho.x, lSho.y);
+            ctx.lineTo(rSho.x, rSho.y);
+            ctx.lineTo(rHip.x, rHip.y);
+            ctx.lineTo(lHip.x, lHip.y);
             ctx.closePath();
             ctx.fillStyle = "rgba(0, 255, 156, 0.08)";
             ctx.fill();
@@ -414,15 +412,30 @@ const WorkoutSession = () => {
             ctx.restore();
         }
 
-        // 2. High-Tech Cyberpunk Biomechanical Bones
+        // 2. Head Target Reticle (Clean & modern — NO zig-zag spider lines across face)
+        const nose = keypoints.find((k) => k.name === "nose");
+        if (nose && (nose.score ?? 0) >= MIN_CONFIDENCE) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(nose.x, nose.y, 6, 0, 2 * Math.PI);
+            ctx.fillStyle = "rgba(0, 255, 156, 0.4)";
+            ctx.fill();
+            ctx.strokeStyle = "#00FF9C";
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // 3. High-Tech Cyberpunk Biomechanical Bones (Athletic joints only)
         const connections = [
-            ["nose", "left_eye"], ["nose", "right_eye"],
-            ["left_eye", "left_ear"], ["right_eye", "right_ear"],
+            // Upper Body & Arms
             ["left_shoulder", "right_shoulder"],
             ["left_shoulder", "left_elbow"], ["left_elbow", "left_wrist"],
             ["right_shoulder", "right_elbow"], ["right_elbow", "right_wrist"],
+            // Torso / Spine
             ["left_shoulder", "left_hip"], ["right_shoulder", "right_hip"],
             ["left_hip", "right_hip"],
+            // Lower Body & Legs
             ["left_hip", "left_knee"], ["left_knee", "left_ankle"],
             ["right_hip", "right_knee"], ["right_knee", "right_ankle"],
         ];
@@ -441,8 +454,8 @@ const WorkoutSession = () => {
 
                 ctx.save();
                 ctx.beginPath();
-                ctx.moveTo(mirror(a.x), a.y);
-                ctx.lineTo(mirror(b.x), b.y);
+                ctx.moveTo(a.x, a.y);
+                ctx.lineTo(b.x, b.y);
                 ctx.lineCap = "round";
                 ctx.lineJoin = "round";
 
@@ -462,14 +475,17 @@ const WorkoutSession = () => {
             }
         });
 
-        // 3. Concentric Biomechanical Joint Nodes
+        // 4. Concentric Biomechanical Joint Nodes (Excluding eye/ear dots to avoid face clutter)
         const activeJointNames = isLegExercise
             ? ["left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle"]
             : ["left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist"];
 
         keypoints.forEach((kp) => {
             if ((kp.score ?? 0) < MIN_CONFIDENCE) return;
-            const x = mirror(kp.x);
+            // Exclude face keypoints so eyes/ears don't have dots
+            if (kp.name?.includes("eye") || kp.name?.includes("ear") || kp.name?.includes("nose")) return;
+
+            const x = kp.x;
             const y = kp.y;
             const isActiveJoint = activeJointNames.includes(kp.name || "");
 
@@ -521,11 +537,10 @@ const WorkoutSession = () => {
         const config = EXERCISES.find((e) => e.id === currentExercise);
         if (!config) return;
 
-        const isMirrored = facingMode === "user";
         const getKp = (name: string) => {
             const kp = keypoints.find((k) => k.name === name);
             if (kp && (kp.score ?? 0) > 0.2) {
-                return { x: isMirrored ? canvasWidth - kp.x : kp.x, y: kp.y, score: kp.score ?? 0 };
+                return { x: kp.x, y: kp.y, score: kp.score ?? 0 };
             }
             return null;
         };
@@ -842,19 +857,31 @@ const WorkoutSession = () => {
 
             let stream: MediaStream;
             try {
+                const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
                 stream = await navigator.mediaDevices.getUserMedia({
                     video: {
                         facingMode: { ideal: mode },
-                        width: { ideal: 1280, max: 1920 },
-                        height: { ideal: 720, max: 1080 }
+                        width: { ideal: isMobile ? 720 : 1280 },
+                        height: { ideal: isMobile ? 1280 : 720 },
                     },
                     audio: false
                 });
             } catch (constraintErr) {
-                stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: mode },
-                    audio: false
-                });
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode: { ideal: mode },
+                            width: { ideal: 640 },
+                            height: { ideal: 480 },
+                        },
+                        audio: false
+                    });
+                } catch (_) {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: mode },
+                        audio: false
+                    });
+                }
             }
 
             streamRef.current = stream;
@@ -1155,7 +1182,7 @@ const WorkoutSession = () => {
                             {/* Transparent Canvas Overlay for Biomechanical AI Pose Skeleton & Tracking */}
                             <canvas
                                 ref={canvasRef}
-                                className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${isCameraOn ? "block" : "hidden"}`}
+                                className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${facingMode === "user" ? "transform -scale-x-100" : ""} ${isCameraOn ? "block" : "hidden"}`}
                             />
 
                             {/* AI Vision Standby View when camera is off */}
@@ -1271,71 +1298,72 @@ const WorkoutSession = () => {
                             {/* Ultra-Sleek Real-Time Form HUD Overlay */}
                             {isCameraOn && (
                                 <>
-                                    {/* Top Glass Navigation & Status Bar */}
-                                    <div className="absolute top-3 inset-x-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
-                                        {/* Live Exercise Pill */}
-                                        <div className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-white/10 text-white shadow-lg">
-                                            <span className="w-2 h-2 rounded-full bg-[#00FF9C] animate-pulse" />
-                                            <span className="text-xs font-black uppercase tracking-wide text-white">
-                                                {exerciseConfig?.name || "Exercise"}
-                                            </span>
-                                            <span className="text-[10px] text-[#00FF9C] bg-[#00FF9C]/15 border border-[#00FF9C]/30 px-2 py-0.5 rounded-full font-mono font-extrabold">
-                                                {liveFps} FPS
-                                            </span>
-                                            <span className="hidden sm:inline text-[10px] text-white/50 border-l border-white/15 pl-2 font-mono">
-                                                Goal: {exerciseConfig?.targetAngles.down}°
-                                            </span>
+                                    {/* Top Glass Navigation & Status Bar — 2-Tier Responsive Layout */}
+                                    <div className="absolute top-3 inset-x-3 z-20 flex flex-col gap-2 pointer-events-none">
+                                        <div className="flex items-center justify-between gap-2 w-full">
+                                            {/* Live Exercise Pill */}
+                                            <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-white shadow-lg">
+                                                <span className="w-2 h-2 rounded-full bg-[#00FF9C] animate-pulse shrink-0" />
+                                                <span className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-white truncate max-w-[125px] sm:max-w-none">
+                                                    {exerciseConfig?.name || "Exercise"}
+                                                </span>
+                                                <span className="text-[10px] text-[#00FF9C] bg-[#00FF9C]/15 border border-[#00FF9C]/30 px-1.5 sm:px-2 py-0.5 rounded-full font-mono font-extrabold shrink-0">
+                                                    {liveFps} FPS
+                                                </span>
+                                                <span className="hidden md:inline text-[10px] text-white/50 border-l border-white/15 pl-2 font-mono">
+                                                    Goal: {exerciseConfig?.targetAngles.down}°
+                                                </span>
+                                            </div>
+
+                                            {/* Action Tools */}
+                                            <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5">
+                                                {/* Audio Toggle */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsSoundMuted(!isSoundMuted)}
+                                                    className="p-2 rounded-full bg-black/75 hover:bg-black/95 backdrop-blur-md border border-white/15 text-white/80 hover:text-white transition-all cursor-pointer shadow-md"
+                                                    title={isSoundMuted ? "Unmute audio chimes" : "Mute audio chimes"}
+                                                >
+                                                    {isSoundMuted ? <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-400" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#00FF9C]" />}
+                                                </button>
+
+                                                {/* Flip Camera */}
+                                                <button
+                                                    type="button"
+                                                    onClick={toggleCameraFacing}
+                                                    className="p-2 rounded-full bg-black/75 hover:bg-black/95 backdrop-blur-md border border-white/15 text-white/80 hover:text-white transition-all cursor-pointer shadow-md"
+                                                    title="Switch front / rear camera"
+                                                >
+                                                    <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400" />
+                                                </button>
+
+                                                {/* Form Guide PiP */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShow3dPiP(!show3dPiP)}
+                                                    className={`px-2.5 py-1.5 rounded-full backdrop-blur-md border text-[11px] sm:text-xs font-bold transition-all cursor-pointer shadow-md flex items-center gap-1 ${
+                                                        show3dPiP
+                                                            ? "bg-[#00FF9C]/20 border-[#00FF9C] text-[#00FF9C]"
+                                                            : "bg-black/75 hover:bg-black/95 border-white/15 text-white/80"
+                                                    }`}
+                                                >
+                                                    <Video className="w-3.5 h-3.5 text-[#00FF9C]" />
+                                                    <span className="hidden sm:inline">3D Guide</span>
+                                                </button>
+                                            </div>
                                         </div>
 
-                                        {/* Out of Frame Alert Pill */}
+                                        {/* Row 2: Out of Frame Alert Pill (Centered, never truncated or pushing toolbar) */}
                                         {!repState.bodyInFrame && (
-                                            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 backdrop-blur-md border border-amber-500/40 text-amber-300 text-xs font-semibold animate-pulse shadow-lg">
-                                                <AlertTriangle className="w-3.5 h-3.5" />
-                                                <span className="hidden sm:inline">Step back to frame body</span>
-                                                <span className="sm:hidden">Step back</span>
+                                            <div className="flex items-center justify-center self-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/25 backdrop-blur-md border border-amber-500/50 text-amber-300 text-[11px] sm:text-xs font-semibold animate-pulse shadow-lg pointer-events-auto">
+                                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                                <span>Step back 3–5 ft to frame full body</span>
                                             </div>
                                         )}
-
-                                        {/* Action Tools */}
-                                        <div className="pointer-events-auto flex items-center gap-1.5">
-                                            {/* Audio Toggle */}
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsSoundMuted(!isSoundMuted)}
-                                                className="p-2 rounded-full bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/10 text-white/80 hover:text-white transition-all cursor-pointer shadow-md"
-                                                title={isSoundMuted ? "Unmute audio chimes" : "Mute audio chimes"}
-                                            >
-                                                {isSoundMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-[#00FF9C]" />}
-                                            </button>
-
-                                            {/* Flip Camera */}
-                                            <button
-                                                type="button"
-                                                onClick={toggleCameraFacing}
-                                                className="p-2 rounded-full bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/10 text-white/80 hover:text-white transition-all cursor-pointer shadow-md"
-                                                title="Switch front / rear camera"
-                                            >
-                                                <RotateCcw className="w-4 h-4 text-sky-400" />
-                                            </button>
-
-                                            {/* Form Guide PiP */}
-                                            <button
-                                                type="button"
-                                                onClick={() => setShow3dPiP(!show3dPiP)}
-                                                className={`px-2.5 py-1.5 rounded-full backdrop-blur-md border text-xs font-bold transition-all cursor-pointer shadow-md flex items-center gap-1.5 ${
-                                                    show3dPiP
-                                                        ? "bg-[#00FF9C]/20 border-[#00FF9C] text-[#00FF9C]"
-                                                        : "bg-black/65 hover:bg-black/90 border-white/10 text-white/80"
-                                                }`}
-                                            >
-                                                <Video className="w-3.5 h-3.5 text-[#00FF9C]" />
-                                                <span className="hidden sm:inline">3D Guide</span>
-                                            </button>
-                                        </div>
                                     </div>
 
                                     {/* Left: Athletic Rep Counter Card */}
-                                    <div className="absolute top-16 left-3 sm:left-4 z-10 flex flex-col items-start gap-2">
+                                    <div className="absolute top-20 sm:top-20 left-3 sm:left-4 z-10 flex flex-col items-start gap-2">
                                         <div className="rounded-2xl bg-black/70 backdrop-blur-xl border border-white/15 p-3.5 sm:p-4 shadow-2xl text-left min-w-[100px] sm:min-w-[125px]">
                                             <div className="flex items-center justify-between gap-2 mb-0.5">
                                                 <span className="text-[10px] font-extrabold uppercase tracking-widest text-white/60">
