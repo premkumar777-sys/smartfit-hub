@@ -175,6 +175,21 @@ function MacroProgress({
   );
 }
 
+const extractEdgeFunctionError = async (error: any, fallback: string): Promise<string> => {
+  if (!error) return fallback;
+  try {
+    if (error.context && typeof error.context.json === "function") {
+      const errJson = await error.context.json();
+      if (errJson?.error) return errJson.error;
+      if (errJson?.message) return errJson.message;
+    }
+  } catch (_) {}
+  if (error.message && !error.message.toLowerCase().includes("non-2xx")) {
+    return error.message;
+  }
+  return fallback;
+};
+
 export default function Nutrition() {
   const navigate = useNavigate();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -597,7 +612,10 @@ export default function Nutrition() {
           category,
         },
       });
-      if (error) throw new Error(error.message || "Meal analysis failed.");
+      if (error) {
+        const errorMsg = await extractEdgeFunctionError(error, "AI meal analysis is temporarily unavailable. Please try again.");
+        throw new Error(errorMsg);
+      }
       if (data?.error) throw new Error(data.error);
 
       setAnalysis({
@@ -681,7 +699,10 @@ export default function Nutrition() {
     const { data, error } = await supabase.functions.invoke("nutrition-ai", {
       body: { type: "estimate-item", imagePath, name: name.trim(), weightGrams: grams },
     });
-    if (error) throw new Error(error.message || "Food estimate failed.");
+    if (error) {
+      const errorMsg = await extractEdgeFunctionError(error, "Food item estimation failed. Please try again.");
+      throw new Error(errorMsg);
+    }
     if (data?.error) throw new Error(data.error);
     return data.item as FoodItem;
   };

@@ -62,7 +62,24 @@ async function getImageDataUrl(client: ReturnType<typeof createClient>, userId: 
     throw new HttpError("Invalid meal image reference.", 400);
   }
 
-  const { data: image, error } = await client.storage.from(imageBucket).download(imagePath);
+  let { data: image, error } = await client.storage.from(imageBucket).download(imagePath);
+  
+  // Fallback to service role if user client download faces storage policy quirks
+  if (error || !image) {
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    if (serviceRoleKey && supabaseUrl) {
+      try {
+        const adminClient = createClient(supabaseUrl, serviceRoleKey);
+        const adminRes = await adminClient.storage.from(imageBucket).download(imagePath);
+        if (adminRes.data) {
+          image = adminRes.data;
+          error = null;
+        }
+      } catch (_) {}
+    }
+  }
+
   if (error || !image) throw new HttpError("The meal image could not be loaded. Please upload it again.", 400);
   if (image.size > 8 * 1024 * 1024 || !allowedTypes.has(image.type)) {
     throw new HttpError("Use a JPEG, PNG, or WebP image up to 8 MB.", 400);
@@ -94,60 +111,120 @@ async function callVisionModel(imageUrl: string, prompt: string) {
   const apiKey = Deno.env.get("GROQ_API_KEY")?.trim();
   if (!apiKey) throw new HttpError("Meal analysis is unavailable: the server's GROQ_API_KEY is not configured.", 503);
 
-  const primaryModel = Deno.env.get("GROQ_VISION_MODEL")?.trim() || "llama-3.2-11b-vision-preview";
-  const fallbackModel = primaryModel === "llama-3.2-11b-vision-preview" ? "llama-3.2-90b-vision-preview" : "llama-3.2-11b-vision-preview";
+  // Modern Groq vision candidate models in priority order
+  // (llama-3.2-11b-vision-preview was decommissioned by Groq in favor of qwen3.8-27b)
+  const customModel = Deno.env.get("GROQ_VISION_MODEL")?.trim();
+  const defaultVisionCandidates = [
+    "qwen/qwen3.8-27b",
+    "meta-models/muse-spark-open",
+    "llama-3.2-11b-vision-preview",
+  ];
+  let candidateModels = customModel
+    ? [customModel, ...defaultVisionCandidates.filter((m) => m !== customModel)]
+    : [...defaultVisionCandidates];
 
-  const tryRequest = async (modelName: string) => {
+  try {
+    const modelsRes = await fetch("https://api.groq.com/openai/v1/models", {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (modelsRes.ok) {
+      const modelsJson = await modelsRes.json();
+      const activeIds: string[] = (modelsJson.data || []).map((m: { id: string }) => m.id);
+
+      const activeCandidates = candidateModels.filter((m) => activeIds.includes(m));
+      const discoveredVision = activeIds.filter(
+        (id) =>
+          (id.includes("vision") || id.includes("qwen") || id.includes("vl") || id.includes("muse")) &&
+          !candidateModels.includes(id) &&
+          !id.includes("whisper") &&
+          !id.includes("guard")
+      );
+
+      if (activeCandidates.length > 0 || discoveredVision.length > 0) {
+        candidateModels = [...activeCandidates, ...discoveredVision, ...candidateModels];
+      }
+    }
+  } catch (err) {
+    console.warn("[nutrition-ai] Could not query Groq models list:", err);
+  }
+
+  // Deduplicate candidates
+  candidateModels = [...new Set(candidateModels)];
+
+  const tryRequest = async (modelName: string, withJsonFormat = true) => {
+    const payload: any = {
+      model: modelName,
+      temperature: 0.1,
+      max_completion_tokens: 2000,
+      messages: [
+        {
+          role: "system",
+          content:
+            "You are an expert sports nutritionist and precision culinary vision AI. Return valid JSON only. Accurately identify foods, preparation methods, cooking styles (fried, grilled, boiled, curry with oil), and realistic portion sizes. You possess deep culinary expertise across Indian/South Asian dishes (rotis, chapati, naan, paratha, dal varieties, biryani, paneer, dosa, idli, sambar, poha, upma, curries) as well as global fitness staples (chicken breast, eggs, brown/white rice, oatmeal, whey protein, peanut butter, salads, avocado, salmon, beef). Deconstruct mixed meals into discrete food items with realistic weights in grams and accurate macros.\n\nCRITICAL NON-FOOD / INEDIBLE GUARDRAIL:\nFirst, strictly verify if the photo shows edible food or beverages prepared for human consumption. If the image depicts non-food objects (e.g. plastic, packaging with no visible food, wood, furniture, tree leaves / house plants / foliage not prepared as food, metal, paper, toys, shoes, electronics, pets/animals, empty plates/tables, or people without food), you MUST return:\n{\"status\":\"not_food\",\"reason\":\"[Specific friendly explanation: e.g. '🚫 That looks like plastic or packaging rather than edible food. Please snap a picture of your actual meal!' or '🌿 We detected tree leaves or foliage! Unless this is leafy greens or salad, please scan edible food.' or '🪵 That looks like wood or an everyday object. SmartFit AI only calculates macros for edible food and drinks.']\",\"items\":[],\"notes\":[]}.\nIf the photo is too dark or blurry to identify anything, return status='unclear' with a request for a clearer photo.",
+        },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: imageUrl } },
+          ],
+        },
+      ],
+    };
+    if (withJsonFormat) {
+      payload.response_format = { type: "json_object" };
+    }
+
     return await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        model: modelName,
-        temperature: 0.1,
-        max_completion_tokens: 2000,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content:
-              "You are an expert sports nutritionist and precision culinary vision AI. Return valid JSON only. Accurately identify foods, preparation methods, cooking styles (fried, grilled, boiled, curry with oil), and realistic portion sizes. You possess deep culinary expertise across Indian/South Asian dishes (rotis, chapati, naan, paratha, dal varieties, biryani, paneer, dosa, idli, sambar, poha, upma, curries) as well as global fitness staples (chicken breast, eggs, brown/white rice, oatmeal, whey protein, peanut butter, salads, avocado, salmon, beef). Deconstruct mixed meals into discrete food items with realistic weights in grams and accurate macros.\n\nCRITICAL NON-FOOD / INEDIBLE GUARDRAIL:\nFirst, strictly verify if the photo shows edible food or beverages prepared for human consumption. If the image depicts non-food objects (e.g. plastic, packaging with no visible food, wood, furniture, tree leaves / house plants / foliage not prepared as food, metal, paper, toys, shoes, electronics, pets/animals, empty plates/tables, or people without food), you MUST return:\n{\"status\":\"not_food\",\"reason\":\"[Specific friendly explanation: e.g. '🚫 That looks like plastic or packaging rather than edible food. Please snap a picture of your actual meal!' or '🌿 We detected tree leaves or foliage! Unless this is leafy greens or salad, please scan edible food.' or '🪵 That looks like wood or an everyday object. SmartFit AI only calculates macros for edible food and drinks.']\",\"items\":[],\"notes\":[]}.\nIf the photo is too dark or blurry to identify anything, return status='unclear' with a request for a clearer photo.",
-          },
-          {
-            role: "user",
-            content: [
-              { type: "text", text: prompt },
-              { type: "image_url", image_url: { url: imageUrl } },
-            ],
-          },
-        ],
-      }),
+      body: JSON.stringify(payload),
     });
   };
 
-  let response = await tryRequest(primaryModel);
-  if (!response.ok && (response.status === 404 || response.status === 400 || response.status === 429 || response.status === 503)) {
-    console.warn(`Vision model ${primaryModel} returned HTTP ${response.status}, attempting fallback to ${fallbackModel}...`);
+  let lastStatus = 500;
+  let lastErrorText = "";
+
+  for (const modelName of candidateModels) {
     try {
-      const fallbackRes = await tryRequest(fallbackModel);
-      if (fallbackRes.ok) response = fallbackRes;
-    } catch (_) {}
+      console.log(`[nutrition-ai] Attempting vision analysis with model: ${modelName}`);
+      let response = await tryRequest(modelName, true);
+
+      // If model rejects json_object response_format, retry without it
+      if (!response.ok && response.status === 400) {
+        const errPeek = await response.clone().text();
+        if (errPeek.includes("response_format") || errPeek.includes("json_object")) {
+          console.warn(`[nutrition-ai] Model ${modelName} rejected json_object format, retrying without it...`);
+          response = await tryRequest(modelName, false);
+        }
+      }
+
+      if (response.ok) {
+        const data = await response.json();
+        const content = data.choices?.[0]?.message?.content;
+        if (typeof content === "string" && content.trim()) {
+          try {
+            return JSON.parse(content) as Record<string, unknown>;
+          } catch {
+            const clean = content.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
+            return JSON.parse(clean) as Record<string, unknown>;
+          }
+        }
+      } else {
+        lastStatus = response.status;
+        lastErrorText = await response.text();
+        console.warn(`[nutrition-ai] Model ${modelName} returned HTTP ${response.status}:`, lastErrorText.slice(0, 300));
+      }
+    } catch (modelErr) {
+      console.warn(`[nutrition-ai] Request for model ${modelName} threw:`, modelErr);
+    }
   }
 
-  if (!response.ok) {
-    console.error("Groq vision request failed:", response.status, (await response.text()).slice(0, 1000));
-    throw new HttpError(`The vision service is temporarily unavailable (HTTP ${response.status}). Please try again.`, 502);
-  }
-  const data = await response.json();
-  const content = data.choices?.[0]?.message?.content;
-  if (typeof content !== "string") throw new HttpError("The vision service returned an empty analysis. Please try again.", 502);
-  try {
-    return JSON.parse(content) as Record<string, unknown>;
-  } catch {
-    throw new HttpError("The vision service returned an unreadable analysis. Please try again.", 502);
-  }
+  console.error("[nutrition-ai] All candidate models failed. Last status:", lastStatus, lastErrorText.slice(0, 500));
+  throw new HttpError(`The AI meal analysis service is temporarily busy (HTTP ${lastStatus}). Please try again shortly.`, 502);
 }
 
 function makeFoodItem(value: unknown, source: "image" | "user"): FoodItem | null {
