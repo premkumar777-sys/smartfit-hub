@@ -2,7 +2,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Target, ArrowDown, RotateCcw } from 'lucide-react';
 
 interface AngleGuidanceProps {
-  exercise: 'squat' | 'pushup' | 'bicepCurl' | 'idle';
+  exercise: string;
   phase: 'down' | 'up' | 'hold';
 }
 
@@ -21,8 +21,9 @@ export function AngleGuidance({ exercise, phase }: AngleGuidanceProps) {
   const getGuidanceData = (): GuidanceData | null => {
     switch (exercise) {
       case 'squat':
+      case 'legpress':
         return {
-          title: 'Squat Form Guide',
+          title: 'Squat & Leg Form Guide',
           angles: [
             { label: 'Knee Angle', value: phase === 'down' ? '≈ 90°' : '≈ 180°', icon: <Target className="w-4 h-4" /> },
             { label: 'Hip Angle', value: phase === 'down' ? '≈ 90°' : '≈ 180°', icon: <RotateCcw className="w-4 h-4" /> },
@@ -32,12 +33,13 @@ export function AngleGuidance({ exercise, phase }: AngleGuidanceProps) {
             'Keep knees aligned with toes',
             'Push hips back as you descend',
             'Keep chest up and core tight',
-            'Feet shoulder-width apart',
+            'Drive through your heels',
           ],
         };
       case 'pushup':
+      case 'chestfly':
         return {
-          title: 'Push-up Form Guide',
+          title: 'Chest & Push-up Form Guide',
           angles: [
             { label: 'Elbow Angle', value: phase === 'down' ? '≈ 90°' : '≈ 180°', icon: <Target className="w-4 h-4" /> },
             { label: 'Body Line', value: 'Straight', icon: <ArrowDown className="w-4 h-4" /> },
@@ -47,9 +49,10 @@ export function AngleGuidance({ exercise, phase }: AngleGuidanceProps) {
             'Hands slightly wider than shoulders',
             'Keep elbows at 45° from body',
             'Maintain straight line from head to heels',
-            'Lower chest to near floor',
+            'Full stretch and squeeze at the top',
           ],
         };
+      case 'bicep':
       case 'bicepCurl':
         return {
           title: 'Bicep Curl Form Guide',
@@ -59,14 +62,93 @@ export function AngleGuidance({ exercise, phase }: AngleGuidanceProps) {
             { label: 'Wrist', value: 'Neutral', icon: <ArrowDown className="w-4 h-4" /> },
           ],
           tips: [
-            'Keep elbows close to body',
-            'Control the movement both ways',
-            'Squeeze at the top',
-            'Don\'t swing the weights',
+            'Keep elbows pinned close to ribs',
+            'Control the descent smoothly',
+            'Squeeze peak contraction at the top',
+            'Do not swing or use body momentum',
           ],
         };
-      default:
+      case 'overheadtriceps':
+      case 'tricepext':
+        return {
+          title: 'Triceps Extension Guide',
+          angles: [
+            { label: 'Elbow Lock', value: 'Pointing forward', icon: <Target className="w-4 h-4" /> },
+            { label: 'Forearm Angle', value: phase === 'down' ? '≈ 90°' : '≈ 180°', icon: <RotateCcw className="w-4 h-4" /> },
+            { label: 'Upper Arm', value: 'Vertical', icon: <ArrowDown className="w-4 h-4" /> },
+          ],
+          tips: [
+            'Keep elbows close to your temples',
+            'Only move your forearms, isolate triceps',
+            'Lock out fully at peak contraction',
+            'Control the negative tempo',
+          ],
+        };
+      case 'shoulderpress':
+      case 'barshoulder':
+      case 'totalshoulder':
+        return {
+          title: 'Shoulder Press Form Guide',
+          angles: [
+            { label: 'Elbow Flare', value: 'Slightly in front', icon: <Target className="w-4 h-4" /> },
+            { label: 'Press Lockout', value: phase === 'up' ? '≈ 180°' : '≈ 90°', icon: <RotateCcw className="w-4 h-4" /> },
+            { label: 'Lower Back', value: 'Neutral Spine', icon: <ArrowDown className="w-4 h-4" /> },
+          ],
+          tips: [
+            'Press directly straight overhead',
+            'Keep core and glutes engaged to protect back',
+            'Lower weights to ear level before pressing up',
+            'Breathe out as you drive upward',
+          ],
+        };
+      case 'latpulls':
+      case 'pullups':
+        return {
+          title: 'Back & Lat Pulldown Guide',
+          angles: [
+            { label: 'Torso Lean', value: '≈ 15° Back', icon: <Target className="w-4 h-4" /> },
+            { label: 'Elbow Drive', value: phase === 'down' ? '≈ 70°' : '≈ 170°', icon: <RotateCcw className="w-4 h-4" /> },
+            { label: 'Shoulders', value: 'Depressed', icon: <ArrowDown className="w-4 h-4" /> },
+          ],
+          tips: [
+            'Pull the bar through your elbows into upper chest',
+            'Pinch shoulder blades together at the bottom',
+            'Avoid excessive rocking or leaning',
+            'Control the bar on the way back up',
+          ],
+        };
+      case 'abs':
+        return {
+          title: 'Core & Abs Form Guide',
+          angles: [
+            { label: 'Pelvis', value: 'Tucked', icon: <Target className="w-4 h-4" /> },
+            { label: 'Contraction', value: 'Max Squeeze', icon: <RotateCcw className="w-4 h-4" /> },
+            { label: 'Neck', value: 'Neutral', icon: <ArrowDown className="w-4 h-4" /> },
+          ],
+          tips: [
+            'Breathe out forcefully as you contract your abs',
+            'Keep lower back pressed down without arching',
+            'Focus on slow, high-tension reps',
+            'Do not pull with your neck or arms',
+          ],
+        };
+      case 'idle':
         return null;
+      default:
+        return {
+          title: 'Exercise Form Guide',
+          angles: [
+            { label: 'Form', value: 'Controlled', icon: <Target className="w-4 h-4" /> },
+            { label: 'Tempo', value: '2s Down / 1s Up', icon: <RotateCcw className="w-4 h-4" /> },
+            { label: 'Core', value: 'Braced', icon: <ArrowDown className="w-4 h-4" /> },
+          ],
+          tips: [
+            'Maintain constant muscular tension throughout',
+            'Follow the animated 3D tempo demonstrations',
+            'Listen to the audio coaching cues',
+            'Stay hydrated and breathe consistently',
+          ],
+        };
     }
   };
 

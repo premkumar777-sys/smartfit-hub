@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -12,12 +12,14 @@ import {
   Sparkles,
   Video,
   PlayCircle,
+  Timer as TimerIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Container } from '@/components/Container';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 import { AngleGuidance } from '@/components/AngleGuidance';
+import { WorkoutTimer } from '@/components/WorkoutTimer';
 import { useVoiceCoach } from '@/hooks/useVoiceCoach';
 
 type Exercise = 'squat' | 'pushup' | 'bicep' | 'overheadtriceps' | 'abs' | 'latpulls' | 'chestfly' | 'shoulderpress' | 'pullups' | 'legpress' | 'totalshoulder' | 'tricepext' | 'upperbody' | 'backrelaxing' | 'barshoulder' | 'idle';
@@ -179,7 +181,7 @@ const EXERCISES: ExerciseConfig[] = [
     duration: 30,
     icon: <Dumbbell className="w-5 h-5" />,
     description: 'Build powerful quads and glutes on the leg press',
-    videoFile: 'LegPress.mp4',
+    videoFile: 'Leg Press.mp4',
     voiceIntro: 'Leg press! Feet flat on the platform, shoulder-width apart. Push through your heels.',
     voiceMidCues: [
       'Full range of motion, lower slowly!',
@@ -362,18 +364,18 @@ const WORKOUT_VIDEOS = [
   },
   {
     id: 12,
-    title: "Glutes",
-    duration: "",
+    title: "Glutes & Legs",
+    duration: "0:25",
     thumbnail: "/videos/thumbnails/glutes.png",
-    videoUrl: "glutes.mp4",
+    videoUrl: "Leg Press.mp4",
     category: "Legs",
   },
   {
     id: 13,
-    title: "Leg Press",
-    duration: "",
+    title: "Leg Press Power",
+    duration: "0:25",
     thumbnail: "/videos/thumbnails/legpress2.png",
-    videoUrl: "LegPress.mp4",
+    videoUrl: "Leg Press.mp4",
     category: "Legs",
   },
   {
@@ -412,18 +414,27 @@ const WORKOUT_VIDEOS = [
 
 export default function CameraOffWorkout() {
   const navigate = useNavigate();
-  const [selectedExercise, setSelectedExercise] = useState<Exercise>('idle');
+  const [selectedExercise, setSelectedExercise] = useState<Exercise>('squat');
   const [isWorkoutActive, setIsWorkoutActive] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
 
+  const videoPlayerRef = useRef<HTMLVideoElement>(null);
   const [animationPhase, setAnimationPhase] = useState<'down' | 'up' | 'hold'>('hold');
   const [currentCueIndex, setCurrentCueIndex] = useState(0);
   const [activeVideo, setActiveVideo] = useState<typeof WORKOUT_VIDEOS[0] | null>(null);
 
   const { speak, stop } = useVoiceCoach({ rate: 0.95, pitch: 1.1 });
 
-  const currentExerciseConfig = EXERCISES.find((e) => e.id === selectedExercise);
+  const currentExerciseConfig = EXERCISES.find((e) => e.id === selectedExercise) || EXERCISES[0];
+
+  useEffect(() => {
+    if (videoPlayerRef.current) {
+      videoPlayerRef.current.defaultMuted = true;
+      videoPlayerRef.current.muted = true;
+      videoPlayerRef.current.play().catch(() => {});
+    }
+  }, [selectedExercise]);
 
   // Handle exercise selection
   const handleExerciseSelect = useCallback((exercise: Exercise) => {
@@ -539,35 +550,46 @@ export default function CameraOffWorkout() {
         <div className="grid lg:grid-cols-3 gap-6">
           {/* Left: 3D Trainer */}
           <div className="lg:col-span-2 space-y-4">
-            <div className="relative w-full h-[400px] md:h-[500px] rounded-2xl overflow-hidden bg-black border border-primary/20 group">
-              {selectedExercise === 'idle' ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center space-y-4 bg-gradient-to-br from-neutral-900 to-black">
-                  <Video className="w-16 h-16 text-primary/20" />
-                  <p className="text-muted-foreground uppercase tracking-widest text-xs font-black">Select an exercise to initialize video</p>
-                </div>
-              ) : (
-                <video
-                  key={selectedExercise}
-                  src={currentExerciseConfig?.videoFile ? `/${currentExerciseConfig.videoFile}` : `/${selectedExercise}.mp4`}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  className="w-full h-full object-cover transition-all duration-500"
-                />
-              )}
+            <div className="relative w-full h-[400px] md:h-[500px] rounded-2xl overflow-hidden bg-black border border-primary/20 group shadow-2xl">
+              <video
+                ref={videoPlayerRef}
+                key={selectedExercise}
+                src={currentExerciseConfig?.videoFile ? `/${encodeURI(currentExerciseConfig.videoFile)}` : `/${selectedExercise}.mp4`}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="w-full h-full object-cover transition-all duration-500"
+              />
               <div className="absolute inset-0 pointer-events-none border-[1px] border-white/5 bg-gradient-to-t from-black/80 via-transparent to-transparent"></div>
-              <div className="absolute bottom-6 left-6 flex items-center gap-3">
-                <div className="px-3 py-1 rounded-full bg-primary/20 border border-primary/30 backdrop-blur-md">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-primary">Live Demonstration</span>
+              
+              {/* Overlay badges */}
+              <div className="absolute top-4 left-4 flex items-center gap-2">
+                <span className="px-3 py-1 rounded-full bg-black/70 backdrop-blur-md border border-primary/40 text-primary text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg">
+                  <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                  3D Virtual Trainer
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-white/80 text-xs font-semibold">
+                  {currentExerciseConfig?.name || "Exercise"}
+                </span>
+              </div>
+
+              <div className="absolute bottom-4 inset-x-4 flex items-center justify-between">
+                <div className="px-3 py-1.5 rounded-xl bg-black/70 backdrop-blur-md border border-white/10 text-white">
+                  <p className="text-[10px] text-white/50 uppercase font-bold tracking-wider">Target Muscle</p>
+                  <p className="text-xs font-bold text-primary">{currentExerciseConfig?.description}</p>
+                </div>
+                <div className="px-3 py-1.5 rounded-xl bg-primary/20 backdrop-blur-md border border-primary/40 text-primary text-xs font-black">
+                  {currentExerciseConfig?.duration || 30}s Interval
                 </div>
               </div>
             </div>
+
             {/* Exercise selector */}
             <div className="bg-card/80 backdrop-blur-sm rounded-xl p-4 border border-border">
               <p className="text-sm font-semibold mb-3">Select Exercise:</p>
               <Select 
-                value={selectedExercise === 'idle' ? '' : selectedExercise} 
+                value={selectedExercise} 
                 onValueChange={(value) => handleExerciseSelect(value as Exercise)}
                 disabled={isWorkoutActive}
               >
@@ -575,7 +597,7 @@ export default function CameraOffWorkout() {
                   <SelectValue placeholder="Choose an exercise to practice" />
                 </SelectTrigger>
                 <SelectContent>
-                  {EXERCISES.map((exercise) => (
+                  {EXERCISES.filter((e) => e.id !== 'idle').map((exercise) => (
                     <SelectItem 
                       key={exercise.id} 
                       value={exercise.id}
@@ -592,8 +614,58 @@ export default function CameraOffWorkout() {
             </div>
           </div>
 
-          {/* Right: Form Guidance */}
+          {/* Right: Workout Controls & Form Guidance */}
           <div className="space-y-4">
+            {/* Workout Controls Card */}
+            <div className="bg-card/80 backdrop-blur-sm rounded-xl p-5 border border-border shadow-lg space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <TimerIcon className="w-5 h-5 text-primary" />
+                  <div>
+                    <h3 className="font-bold text-base text-foreground leading-tight">
+                      Follow Along Session
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {isWorkoutActive ? "Active session · Listen for voice cues" : "Follow 3D tempo intervals"}
+                    </p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-extrabold font-mono">
+                  {currentExerciseConfig?.duration || 30}s
+                </span>
+              </div>
+
+              {isWorkoutActive ? (
+                <div className="space-y-4">
+                  <WorkoutTimer
+                    duration={currentExerciseConfig?.duration || 30}
+                    isRunning={isWorkoutActive}
+                    onComplete={handleTimerComplete}
+                    onTick={handleTimerTick}
+                    onReset={handleStopWorkout}
+                  />
+                  <Button
+                    type="button"
+                    onClick={handleStopWorkout}
+                    variant="destructive"
+                    className="w-full h-11 flex items-center justify-center gap-2 font-bold cursor-pointer"
+                  >
+                    <Square className="w-4 h-4" />
+                    <span>Stop Workout</span>
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  onClick={handleStartWorkout}
+                  className="w-full h-13 bg-primary hover:bg-primary/90 text-primary-foreground text-base font-black rounded-xl shadow-lg shadow-primary/25 active:scale-95 transition-all flex items-center justify-center gap-2.5 cursor-pointer"
+                >
+                  <Play className="w-5 h-5 fill-current" />
+                  <span>Start 3D Workout ({currentExerciseConfig?.duration || 30}s)</span>
+                </Button>
+              )}
+            </div>
+
             {/* Angle guidance */}
             <AngleGuidance
               exercise={selectedExercise}
@@ -607,22 +679,21 @@ export default function CameraOffWorkout() {
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.9 }}
-                  className="bg-gradient-to-br from-primary/20 to-primary/5 rounded-xl p-6 border border-primary/30 text-center"
+                  className="bg-gradient-to-br from-primary/20 to-primary/5 rounded-xl p-6 border border-primary/30 text-center shadow-xl"
                 >
                   <Trophy className="w-12 h-12 text-primary mx-auto mb-3" />
                   <h3 className="text-xl font-bold mb-2">Workout Complete! 🎉</h3>
-                  <p className="text-muted-foreground">
-                    Great job following along with the trainer!
+                  <p className="text-sm text-muted-foreground mb-4">
+                    Great work following the 3D trainer's form and tempo!
                   </p>
                   <Button
                     variant="outline"
-                    className="mt-4"
+                    className="w-full cursor-pointer"
                     onClick={() => {
                       setIsComplete(false);
-                      setSelectedExercise('idle');
                     }}
                   >
-                    Choose Another Exercise
+                    Do Another Set
                   </Button>
                 </motion.div>
               )}
@@ -757,8 +828,10 @@ export default function CameraOffWorkout() {
               <div className="relative aspect-video bg-black">
                 <video
                   key={activeVideo.videoUrl}
-                  src={activeVideo.videoUrl}
+                  src={activeVideo.videoUrl.startsWith('/') ? activeVideo.videoUrl : `/${activeVideo.videoUrl}`}
                   controls
+                  autoPlay
+                  playsInline
                   className="w-full h-full"
                   poster={activeVideo.thumbnail}
                 >
