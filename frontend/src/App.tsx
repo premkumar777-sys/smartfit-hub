@@ -121,7 +121,7 @@ const AppContent = () => {
   const hideLayout = isAuthPage || isWorkoutSessionPage || isOnboardingPage;
   const hideHeader = hideLayout || isTodayPage || isSettingsPage || isProfilePage || isWorkoutSessionPage || is3dTrainerPage;
   const hideFooter = hideLayout || isMainAppTab || isSettingsPage || isProfilePage || is3dTrainerPage;
-  const hideChatbot = hideLayout || isSettingsPage || location.pathname === "/ai-trainer" || isWorkoutSessionPage;
+  const hideChatbot = hideLayout || isSettingsPage || location.pathname === "/ai-trainer" || isWorkoutSessionPage || is3dTrainerPage;
 
   const isConfigMissing = !import.meta.env.VITE_SUPABASE_URL || import.meta.env.VITE_SUPABASE_URL === 'https://placeholder.supabase.co';
 
