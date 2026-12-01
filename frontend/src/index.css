@@ -371,9 +371,14 @@ All colors MUST be HSL.
 
 /* Force fallback styles under low-end conditions */
 .low-end .glass,
-.low-end .glass-strong {
+.low-end .glass-strong,
+.low-end [class*="backdrop-blur"] {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+.low-end .glass,
+.low-end .glass-strong {
   background: hsl(var(--card) / 0.98) !important;
   box-shadow: none !important;
 }
@@ -384,11 +389,10 @@ All colors MUST be HSL.
   box-shadow: none !important;
 }
 
-/* Hide ambient blur meshes, floating decorative glow objects, and gradient blur nodes */
+/* Hide only large decorative ambient blur meshes (never UI cards with backdrop-blur) */
 .low-end .blur-\[80px\],
 .low-end .blur-\[120px\],
-.low-end .blur-\[150px\],
-.low-end [class*="blur-"][class*="bg-"] {
+.low-end .blur-\[150px\] {
   display: none !important;
   animation: none !important;
   filter: none !important;
