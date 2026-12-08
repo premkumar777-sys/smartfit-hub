@@ -24,6 +24,8 @@ import {
     Video,
     Volume2,
     VolumeX,
+    Minimize2,
+    Maximize2,
 } from "lucide-react";
 import { WorkoutSummaryLogModal } from "@/components/WorkoutSummaryLogModal";
 import { WorkoutSummaryData } from "@/components/WorkoutSummaryCard";
@@ -246,6 +248,7 @@ const WorkoutSession = () => {
     const [prefilledData, setPrefilledData] = useState<Partial<WorkoutSummaryData>>({});
     const [show3dPiP, setShow3dPiP] = useState(false);
     const [is3dMuted, setIs3dMuted] = useState(true);
+    const [isCompactCamera, setIsCompactCamera] = useState(false);
     const [liveFps, setLiveFps] = useState<number>(30);
 
     // Refs
@@ -840,7 +843,7 @@ const WorkoutSession = () => {
     // ─── Camera Start ───────────────────────────────────
     const startCamera = useCallback(async (desiredFacing?: "user" | "environment") => {
         setCameraError(null);
-        const mode = desiredFacing || facingMode;
+        const mode = typeof desiredFacing === "string" ? desiredFacing : facingMode;
 
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             const msg = "Camera access is not supported by your browser environment.";
@@ -1138,7 +1141,7 @@ const WorkoutSession = () => {
                                 </div>
 
                                 <Button
-                                    onClick={startCamera}
+                                    onClick={() => startCamera()}
                                     disabled={isModelLoading}
                                     className="bg-primary text-primary-foreground hover:bg-primary/90 font-bold text-xs rounded-xl px-6 py-3 shadow-lg shadow-primary/20"
                                 >
@@ -1169,20 +1172,26 @@ const WorkoutSession = () => {
                 <div className="grid lg:grid-cols-3 gap-6">
                     {/* Camera Feed / 3D Trainer Viewport */}
                     <div ref={cameraRef} className="lg:col-span-2">
-                        <div className="relative rounded-3xl overflow-hidden bg-neutral-950 border border-white/10 shadow-[0_0_50px_rgba(0,0,0,0.8)] w-full min-h-[480px] sm:min-h-[560px] lg:h-[620px]">
-                            {/* Live Video Feed (mirrored when selfie camera, normal when rear camera) */}
+                        <div className={`relative rounded-3xl overflow-hidden bg-neutral-950 border border-white/10 shadow-[0_0_50px_rgba(0,0,0,0.8)] mx-auto transition-all duration-300 ${
+                            !isCameraOn
+                                ? "w-full min-h-[460px] sm:min-h-[520px] lg:h-[560px]"
+                                : isCompactCamera
+                                    ? "w-full max-w-lg h-[310px] sm:h-[360px]"
+                                    : "w-full h-[350px] sm:h-[420px] lg:h-[460px]"
+                        }`}>
+                            {/* Live Video Feed (uncropped wide frame with object-contain so face is never zoomed in) */}
                             <video
                                 ref={videoRef}
                                 playsInline
                                 muted
                                 autoPlay
-                                className={`w-full h-full object-cover ${facingMode === "user" ? "transform -scale-x-100" : ""} ${isCameraOn ? "block" : "hidden"}`}
+                                className={`w-full h-full object-contain ${facingMode === "user" ? "transform -scale-x-100" : ""} ${isCameraOn ? "block" : "hidden"}`}
                             />
 
                             {/* Transparent Canvas Overlay for Biomechanical AI Pose Skeleton & Tracking */}
                             <canvas
                                 ref={canvasRef}
-                                className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${facingMode === "user" ? "transform -scale-x-100" : ""} ${isCameraOn ? "block" : "hidden"}`}
+                                className={`absolute inset-0 w-full h-full object-contain pointer-events-none ${facingMode === "user" ? "transform -scale-x-100" : ""} ${isCameraOn ? "block" : "hidden"}`}
                             />
 
                             {/* AI Vision Standby View when camera is off */}
@@ -1337,6 +1346,16 @@ const WorkoutSession = () => {
                                                     <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400" />
                                                 </button>
 
+                                                {/* Compact / Standard Frame Toggle */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsCompactCamera((prev) => !prev)}
+                                                    className="p-2 rounded-full bg-black/75 hover:bg-black/95 backdrop-blur-md border border-white/15 text-white/80 hover:text-white transition-all cursor-pointer shadow-md"
+                                                    title={isCompactCamera ? "Expand camera frame" : "Shrink camera frame"}
+                                                >
+                                                    {isCompactCamera ? <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#00FF9C]" /> : <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white/80" />}
+                                                </button>
+
                                                 {/* Form Guide PiP */}
                                                 <button
                                                     type="button"
@@ -1453,7 +1472,7 @@ const WorkoutSession = () => {
                                         variant="hero"
                                         size="lg"
                                         className="flex-1"
-                                        onClick={startCamera}
+                                        onClick={() => startCamera()}
                                     >
                                         <Camera className="mr-2 h-5 w-5" />
                                         {isModelLoading ? "Starting Camera (Initializing AI)..." : "Start Camera"}
