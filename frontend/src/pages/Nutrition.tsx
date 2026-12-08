@@ -175,6 +175,25 @@ function MacroProgress({
   );
 }
 
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (error instanceof Error && error.message) return error.message;
+  if (error && typeof error === "object" && "message" in error && typeof (error as any).message === "string") {
+    return (error as any).message;
+  }
+  return fallback;
+};
+
+const toDbNutritionPayload = (summary: NutritionSummary, totalWeight: number) => ({
+  food_weight_grams: Math.round(totalWeight),
+  calories: Math.round(summary.calories),
+  protein: Math.round(summary.protein),
+  carbs: Math.round(summary.carbs),
+  fats: Math.round(summary.fats),
+  fiber: summary.fiber === null ? null : Number(summary.fiber.toFixed(1)),
+  sugar: summary.sugar === null ? null : Number(summary.sugar.toFixed(1)),
+  sodium_mg: summary.sodium_mg === null ? null : Math.round(summary.sodium_mg),
+});
+
 const extractEdgeFunctionError = async (error: any, fallback: string): Promise<string> => {
   if (!error) return fallback;
   try {
@@ -755,30 +774,31 @@ export default function Nutrition() {
 
     setIsSaving(true);
     try {
-      const { error } = await supabase.from("nutrition_logs" as any).upsert(
-        {
-          user_id: userId,
-          client_submission_id: analysis.submissionId,
-          meal_name: analysis.mealName,
-          meal_category: analysis.category,
-          food_weight_grams: totalWeight,
-          food_items: analysis.items,
-          food_image_path: analysis.imagePath,
-          user_context: context.trim() || null,
-          analysis_metadata: { confidence: analysis.confidence, notes: analysis.notes },
-          calories: Math.round(summary.calories),
-          protein: Number(summary.protein.toFixed(1)),
-          carbs: Number(summary.carbs.toFixed(1)),
-          fats: Number(summary.fats.toFixed(1)),
-          fiber: summary.fiber === null ? null : Number(summary.fiber.toFixed(1)),
-          sugar: summary.sugar === null ? null : Number(summary.sugar.toFixed(1)),
-          sodium_mg: summary.sodium_mg === null ? null : Math.round(summary.sodium_mg),
-          is_confirmed: true,
-          confirmed_at: new Date().toISOString(),
-          logged_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id,client_submission_id", ignoreDuplicates: true },
-      );
+      const mealRow = {
+        user_id: userId,
+        client_submission_id: analysis.submissionId,
+        meal_name: analysis.mealName,
+        meal_category: analysis.category,
+        food_items: analysis.items,
+        food_image_path: analysis.imagePath,
+        user_context: context.trim() || null,
+        analysis_metadata: { confidence: analysis.confidence, notes: analysis.notes },
+        ...toDbNutritionPayload(summary, totalWeight),
+        is_confirmed: true,
+        confirmed_at: new Date().toISOString(),
+        logged_at: new Date().toISOString(),
+      };
+
+      let { error } = await supabase
+        .from("nutrition_logs" as any)
+        .upsert(mealRow, { onConflict: "user_id,client_submission_id", ignoreDuplicates: true });
+
+      // Fallback to direct insert if the live DB lacks the composite unique constraint (42P10)
+      if (error?.code === "42P10") {
+        const insertRes = await supabase.from("nutrition_logs" as any).insert(mealRow);
+        error = insertRes.error;
+      }
+
       if (error) throw error;
 
       setAnalysis(null);
@@ -791,7 +811,7 @@ export default function Nutrition() {
     } catch (error) {
       console.error("Could not save confirmed meal:", error);
       toast.error("Meal wasn't saved", {
-        description: error instanceof Error ? error.message : "Please try confirming again.",
+        description: getErrorMessage(error, "Please try confirming again."),
       });
     } finally {
       setIsSaving(false);
@@ -890,15 +910,8 @@ export default function Nutrition() {
       .update({
         meal_name: editedName.trim() || "Meal",
         meal_category: editedCategory,
-        food_weight_grams: foodWeight,
         food_items: editedItems,
-        calories: Math.round(summary.calories),
-        protein: Number(summary.protein.toFixed(1)),
-        carbs: Number(summary.carbs.toFixed(1)),
-        fats: Number(summary.fats.toFixed(1)),
-        fiber: summary.fiber,
-        sugar: summary.sugar,
-        sodium_mg: summary.sodium_mg,
+        ...toDbNutritionPayload(summary, foodWeight),
       })
       .eq("id", meal.id)
       .eq("user_id", userId);
