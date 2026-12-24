@@ -31,13 +31,11 @@ AS $$
   SELECT EXISTS (
     SELECT 1 FROM auth.users 
     WHERE id = auth.uid() 
-    AND (
-      LOWER(email) IN (
+    AND email_confirmed_at IS NOT NULL
+    AND LOWER(email) IN (
         'eslavathpremkumar17@gmail.com', 
         'psainik92@gmail.com',
         'admin@smartfitai.in'
-      )
-      OR raw_user_meta_data->>'role' = 'admin'
     )
   );
 $$;
@@ -53,9 +51,11 @@ DROP POLICY IF EXISTS "Users update own registration" ON public.gym_event_regist
 DROP POLICY IF EXISTS "Admins delete registrations" ON public.gym_event_registrations;
 DROP POLICY IF EXISTS "Service role full access registrations" ON public.gym_event_registrations;
 
--- Read: Public can view leaderboard & event entries
-CREATE POLICY "Public read gym registrations" ON public.gym_event_registrations
-  FOR SELECT USING (true);
+-- Read: entrants see their own entry, admins see all. The public leaderboard is the
+-- event_leaderboard view in migrations/20261224110000_data_access_and_rate_limits.sql
+DROP POLICY IF EXISTS "Users view own registration" ON public.gym_event_registrations;
+CREATE POLICY "Users view own registration" ON public.gym_event_registrations
+  FOR SELECT USING (auth.uid() = user_id OR public.is_admin());
 
 -- Insert: Users can register themselves or submit as guest
 CREATE POLICY "Allow registration insert" ON public.gym_event_registrations

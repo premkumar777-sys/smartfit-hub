@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { withinUserLimits } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -79,6 +80,18 @@ serve(async (req) => {
       );
     }
 
+    const limiter = createClient(
+        Deno.env.get("SUPABASE_URL") ?? "",
+        Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+        { auth: { persistSession: false } }
+    );
+    if (!(await withinUserLimits(limiter, "coach", user.id, 60, 200))) {
+        return new Response(
+            JSON.stringify({ error: "You have reached the chat limit for now. Please try again later." }),
+            { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+    }
+
     const { message, conversationHistory } = await req.json();
     let GROQ_API_KEY = Deno.env.get("GROQ_API_KEY") || "";
 
@@ -107,12 +120,12 @@ serve(async (req) => {
       for (const msg of conversationHistory.slice(-6)) {
         messages.push({
           role: msg.role === "user" ? "user" : "assistant",
-          content: msg.content,
+          content: String(msg.content ?? "").slice(0, 4000),
         });
       }
     }
 
-    messages.push({ role: "user", content: message || "Hi" });
+    messages.push({ role: "user", content: String(message || "Hi").slice(0, 4000) });
 
     // Dynamic model discovery from Groq so we never request a non-existent model
     let selectedModel = Deno.env.get("GROQ_MODEL") || "llama-3.1-8b-instant";

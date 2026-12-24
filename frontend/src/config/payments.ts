@@ -21,6 +21,7 @@ export interface PaymentPlan {
 
 // ===========================================
 // PRO PLANS (For individual users)
+// Prices and durations must match PLAN_BY_AMOUNT in supabase/functions/_shared/instamojo.ts
 // ===========================================
 export const PRO_PLANS: PaymentPlan[] = [
     {

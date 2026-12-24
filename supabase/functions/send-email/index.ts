@@ -11,17 +11,22 @@ import {
   paymentSuccessTemplate, 
   paymentFailedTemplate, 
   trialExpiryTemplate, 
-  weeklyProgressTemplate 
+  weeklyProgressTemplate,
+  isValidEmail
 } from "../_shared/email.ts";
+import { canSendCode, checkEmailOtp, generateOTP, TOO_MANY_CODES } from "../_shared/otp.ts";
+import { clientIp, DAY, HOUR, withinLimit } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-// Generate a random 6-digit OTP
-function generateOTP(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+function tooManyRequests(message: string): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status: 429,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
 }
 
 serve(async (req: Request): Promise<Response> => {
@@ -32,7 +37,8 @@ serve(async (req: Request): Promise<Response> => {
 
   try {
     const authHeader = req.headers.get("Authorization") || "";
-    const isServiceRole = authHeader.includes(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "SUPER_SECRET_FALLBACK_KEY");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const isServiceRole = Boolean(serviceRoleKey) && authHeader === `Bearer ${serviceRoleKey}`;
     
     // Parse request body
     const body = await req.json();
@@ -92,6 +98,8 @@ serve(async (req: Request): Promise<Response> => {
       case "signup-otp": {
         if (!email) return new Response(JSON.stringify({ error: "Email is required" }), { status: 400, headers: corsHeaders });
 
+        if (!(await canSendCode(supabase, req, email))) return tooManyRequests(TOO_MANY_CODES);
+
         // Generate OTP valid for 10 minutes
         const otp = generateOTP();
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -129,31 +137,10 @@ serve(async (req: Request): Promise<Response> => {
           return new Response(JSON.stringify({ error: "Missing required registration parameters" }), { status: 400, headers: corsHeaders });
         }
 
-        // Fetch stored OTP
-        const { data: otpData, error: fetchError } = await supabase
-          .from("email_otps")
-          .select("*")
-          .eq("email", email.toLowerCase())
-          .single();
-
-        if (fetchError || !otpData) {
-          return new Response(JSON.stringify({ error: "No verification code exists for this email" }), { status: 400, headers: corsHeaders });
+        const otpError = await checkEmailOtp(supabase, email, otp);
+        if (otpError) {
+          return new Response(JSON.stringify({ error: otpError }), { status: 400, headers: corsHeaders });
         }
-
-        // Check if expired
-        if (new Date(otpData.expires_at) < new Date()) {
-          await supabase.from("email_otps").delete().eq("email", email.toLowerCase());
-          return new Response(JSON.stringify({ error: "Verification code has expired. Request a new one." }), { status: 400, headers: corsHeaders });
-        }
-
-        // Verify OTP code
-        if (otpData.otp !== otp) {
-          await supabase.from("email_otps").update({ attempts: otpData.attempts + 1 }).eq("email", email.toLowerCase());
-          return new Response(JSON.stringify({ error: "Incorrect verification code. Please try again." }), { status: 400, headers: corsHeaders });
-        }
-
-        // OTP is valid - delete it
-        await supabase.from("email_otps").delete().eq("email", email.toLowerCase());
 
         // Create the user profile in Supabase Auth using admin client
         const { data: authUser, error: signupError } = await supabase.auth.admin.createUser({
@@ -187,6 +174,14 @@ serve(async (req: Request): Promise<Response> => {
       // 4. FORGOT PASSWORD (Generates secure token and sends reset link)
       case "forgot-password": {
         if (!email) return new Response(JSON.stringify({ error: "Email is required" }), { status: 400, headers: corsHeaders });
+
+        // Limited before the lookup, so the answer does not reveal whether the account exists
+        if (
+          !(await withinLimit(supabase, `reset:ip:${clientIp(req)}`, 30, HOUR)) ||
+          !(await withinLimit(supabase, `reset:to:${email.toLowerCase()}`, 5, HOUR))
+        ) {
+          return tooManyRequests("Too many reset requests. Please try again in an hour.");
+        }
 
         // Verify user exists in database profiles
         const { data: profile, error: dbError } = await supabase
@@ -301,6 +296,21 @@ serve(async (req: Request): Promise<Response> => {
           return new Response(JSON.stringify({ error: "Missing required contact form fields" }), { status: 400, headers: corsHeaders });
         }
 
+        if (
+          !isValidEmail(email) ||
+          String(name).length > 100 ||
+          String(subject).length > 200 ||
+          String(message).length > 5000
+        ) {
+          return new Response(JSON.stringify({ error: "Please check your email address and shorten your message." }), { status: 400, headers: corsHeaders });
+        }
+        if (
+          !(await withinLimit(supabase, `contact:ip:${clientIp(req)}`, 5, HOUR)) ||
+          !(await withinLimit(supabase, "contact:all", 100, DAY))
+        ) {
+          return tooManyRequests("Too many messages sent. Please try again later.");
+        }
+
         const recipient = Deno.env.get("BREVO_SENDER_EMAIL") || "founder@smartfitai.in";
         const timestamp = new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }) + " IST";
         
@@ -396,7 +406,7 @@ serve(async (req: Request): Promise<Response> => {
         // Fetch all active user profiles
         const { data: profiles, error: pError } = await supabase
           .from("profiles")
-          .select("id, email, username");
+          .select("id, email, username, preferences");
 
         if (pError || !profiles) {
           console.error("[send-weekly-reports] Profile query error:", pError);
@@ -410,6 +420,8 @@ serve(async (req: Request): Promise<Response> => {
 
         for (const profile of profiles) {
           if (!profile.email) continue;
+          // Respect the email switch in Settings
+          if (profile.preferences?.notifications?.email === false) continue;
 
           // 1. Get user workout sessions for the past 7 days
           const { data: sessions } = await supabase
@@ -502,7 +514,8 @@ serve(async (req: Request): Promise<Response> => {
         const { data: subs, error: subError } = await supabase
           .from("subscriptions")
           .select("id, user_id, current_period_end")
-          .eq("status", "trialing")
+          .eq("plan_id", "trial")
+          .eq("status", "active")
           .gte("current_period_end", startCheck.toISOString())
           .lte("current_period_end", endCheck.toISOString());
 

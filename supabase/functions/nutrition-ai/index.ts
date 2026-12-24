@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { withinUserLimits } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -180,11 +181,22 @@ serve(async (req) => {
     const { type, imagePath } = body;
 
     if (!imagePath) return respond({ error: "No meal image provided." }, 400);
+    if (type !== "analyze" && type !== "estimate-item") {
+      return respond({ error: "Unsupported analysis request type." }, 400);
+    }
+
+    const limiter = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
+      auth: { persistSession: false },
+    });
+    if (!(await withinUserLimits(limiter, "meal", user.id, 20, 50))) {
+      return respond({ error: "You have reached the meal scan limit for now. Please try again later." }, 429);
+    }
+
     const imageData = await getImageData(client, user.id, imagePath);
 
     // ACTION A: Re-estimate a single user-specified food item
     if (type === "estimate-item") {
-      const name = String(body.name || "").trim();
+      const name = String(body.name || "").trim().slice(0, 200);
       const grams = Number(body.weightGrams) || 0;
       if (!name || grams <= 0) return respond({ error: "Enter a valid food name and weight in grams." }, 400);
 
@@ -229,11 +241,10 @@ serve(async (req) => {
     }
 
     // ACTION B: Analyze full meal photo
-    if (type !== "analyze") return respond({ error: "Unsupported analysis request type." }, 400);
 
     const category = body.category || "Lunch";
     const requestedGrams = Number(body.totalWeightGrams) || null;
-    const context = String(body.context || "").trim();
+    const context = String(body.context || "").trim().slice(0, 1000);
 
     const fullMealSchema = {
       type: "OBJECT",

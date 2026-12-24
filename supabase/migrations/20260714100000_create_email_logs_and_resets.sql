@@ -101,8 +101,8 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
     -- Unschedule first to avoid duplicate schedules if re-run
-    PERFORM cron.unschedule('weekly-progress-report');
-    PERFORM cron.unschedule('trial-expiry-check');
+    PERFORM cron.unschedule(jobname) FROM cron.job
+    WHERE jobname IN ('weekly-progress-report', 'trial-expiry-check');
     
     -- Schedule weekly report every Sunday at 9:00 AM UTC
     PERFORM cron.schedule(

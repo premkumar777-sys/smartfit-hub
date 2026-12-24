@@ -11,6 +11,16 @@ export function isValidEmail(email: string): boolean {
   return emailRegex.test(email);
 }
 
+// Make text typed by a user safe to place inside an HTML email
+function escapeHtml(text: string): string {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 // Brevo Outgoing Email Options
 interface SendEmailOptions {
   to: string;
@@ -228,7 +238,7 @@ function baseLayout(title: string, content: string): string {
 // 1. Welcome Email Template
 export function welcomeTemplate(username: string, loginUrl: string): string {
   const content = `
-    <h2 style="color: #ffffff; margin: 0 0 15px; font-size: 24px; font-weight: 800;">Welcome, ${username}!</h2>
+    <h2 style="color: #ffffff; margin: 0 0 15px; font-size: 24px; font-weight: 800;">Welcome, ${escapeHtml(username)}!</h2>
     <p style="color: #a0a0b0; font-size: 16px; line-height: 1.6; margin: 0 0 20px;">
       Welcome to <strong>SmartFit AI</strong>. You've officially taken the first step towards transforming your physique and unlocking elite health, driven by advanced artificial intelligence.
     </p>
@@ -348,15 +358,15 @@ export function contactFormTemplate(name: string, email: string, subject: string
     <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 20px;">
       <tr>
         <td style="padding: 8px 0; color: #888; font-weight: 600; width: 30%;">Name:</td>
-        <td style="padding: 8px 0; color: #fff;">${name}</td>
+        <td style="padding: 8px 0; color: #fff;">${escapeHtml(name)}</td>
       </tr>
       <tr>
         <td style="padding: 8px 0; color: #888; font-weight: 600;">Email:</td>
-        <td style="padding: 8px 0; color: #00ff9c;"><a href="mailto:${email}" style="color: #00ff9c; text-decoration: none;">${email}</a></td>
+        <td style="padding: 8px 0; color: #00ff9c;"><a href="mailto:${escapeHtml(email)}" style="color: #00ff9c; text-decoration: none;">${escapeHtml(email)}</a></td>
       </tr>
       <tr>
         <td style="padding: 8px 0; color: #888; font-weight: 600;">Subject:</td>
-        <td style="padding: 8px 0; color: #fff; font-weight: 600;">${subject}</td>
+        <td style="padding: 8px 0; color: #fff; font-weight: 600;">${escapeHtml(subject)}</td>
       </tr>
       <tr>
         <td style="padding: 8px 0; color: #888; font-weight: 600;">Submitted:</td>
@@ -366,7 +376,7 @@ export function contactFormTemplate(name: string, email: string, subject: string
     
     <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 20px; margin-top: 10px;">
       <h4 style="margin: 0 0 8px; color: #eee; font-size: 14px;">Message Content:</h4>
-      <p style="margin: 0; color: #ccc; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${message}</p>
+      <p style="margin: 0; color: #ccc; font-size: 14px; line-height: 1.6; white-space: pre-wrap;">${escapeHtml(message)}</p>
     </div>
   `;
   return baseLayout("New Contact Form Message", content);
@@ -519,7 +529,7 @@ interface WeeklyReportData {
 
 export function weeklyProgressTemplate(data: WeeklyReportData): string {
   const content = `
-    <h2 style="color: #ffffff; margin: 0 0 10px; font-size: 22px; font-weight: 800;">Hey ${data.name}!</h2>
+    <h2 style="color: #ffffff; margin: 0 0 10px; font-size: 22px; font-weight: 800;">Hey ${escapeHtml(data.name)}!</h2>
     <p style="color: #a0a0b0; font-size: 15px; line-height: 1.6; margin-bottom: 25px;">
       Here is your SmartFit AI weekly performance check-in for the past week:
     </p>

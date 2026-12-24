@@ -487,7 +487,7 @@ export default function Profile() {
                   <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden mt-1.5">
                     <div
                       className="h-full bg-[#00FF9C] rounded-full transition-all duration-500 shadow-[0_0_8px_#00FF9C]"
-                      style={{ width: `${Math.min(100, Math.max(25, (gamification.xp / (gamification.nextLevelXp || 1000)) * 100))}%` }}
+                      style={{ width: `${Math.min(100, Math.max(25, (gamification.xp / (gamification.nextLevelXp)) * 100))}%` }}
                     />
                   </div>
                 </div>

@@ -282,6 +282,7 @@ export const FloatingChatbot = () => {
   const { user, isAuthenticated } = useAuth();
   const gamification = useGamification();
   const [profile, setProfile] = useState<any>(null);
+  const [weeklyWorkouts, setWeeklyWorkouts] = useState(0);
   const [plan, setPlan] = useState<PersonalizedPlan>(() => getPersonalizedPlan());
   const location = useLocation();
   const [isOpen, setIsOpen] = useState(false);
@@ -311,20 +312,29 @@ export const FloatingChatbot = () => {
       });
   }, [user?.id]);
 
+  // Refresh the weekly count each time the chat opens
+  const { getWeeklyActivity } = gamification;
+  useEffect(() => {
+    if (!isOpen || !user?.id) return;
+    getWeeklyActivity().then((logs) =>
+      setWeeklyWorkouts(logs.filter((log) => log.activity_type === "workout").length)
+    );
+  }, [isOpen, user?.id, getWeeklyActivity]);
+
   const userContext = useMemo(() => ({
     isAuthenticated,
     name: profile?.full_name || user?.username || user?.email?.split('@')[0] || "Athlete",
     goal: profile?.fitness_goal || plan.primaryGoalTitle || "Muscle Building & Strength",
-    dailyCalories: profile?.daily_calories_target || plan.dailyCalories || 3975,
-    proteinTarget: plan.proteinGrams || 168,
-    scheduleDays: plan.scheduleDays || 3,
-    streak: gamification.data?.streak || 1,
-    level: gamification.data?.level || 65,
-    xp: gamification.data?.xp || 19265,
-    completedWorkoutsThisWeek: gamification.data?.totalWorkouts || 3,
+    dailyCalories: profile?.daily_calories_target || plan.dailyCalories,
+    proteinTarget: plan.macros.protein,
+    scheduleDays: plan.trainingDays.length,
+    streak: gamification.currentStreak,
+    level: gamification.level,
+    xp: gamification.xp,
+    completedWorkoutsThisWeek: weeklyWorkouts,
     todayWorkout: plan.todayWorkout?.title || "Push Power & Hypertrophy",
     hasActivePlan: Boolean(plan),
-  }), [isAuthenticated, profile, user, plan, gamification.data]);
+  }), [isAuthenticated, profile, user, plan, weeklyWorkouts, gamification.currentStreak, gamification.level, gamification.xp]);
 
   // Check if mobile bottom navigation or hero action buttons are present for positioning
   const isHomePage = location.pathname === "/";

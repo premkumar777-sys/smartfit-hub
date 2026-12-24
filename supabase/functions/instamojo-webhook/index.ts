@@ -1,288 +1,141 @@
 // Instamojo Webhook Handler
-// This function receives payment notifications from Instamojo,
-// records payments/subscriptions, and dispatches Brevo notifications.
+// Verifies Instamojo's signature, records the payment once, activates or extends
+// the subscription, and sends the billing emails.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { 
-  sendEmail, 
-  subscriptionConfirmationTemplate, 
-  paymentSuccessTemplate, 
-  paymentFailedTemplate 
+import {
+    sendEmail,
+    subscriptionConfirmationTemplate,
+    paymentSuccessTemplate,
+    paymentFailedTemplate
 } from '../_shared/email.ts';
+import { isValidInstamojoMac, planForAmount } from '../_shared/instamojo.ts';
 
-const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
-
-// Duration mapping for plans
-const PLAN_DURATIONS: Record<string, number> = {
-    '99': 30,    // 1 month
-    '399': 180,  // 6 months
-    '699': 365,  // 1 year
-};
+function respond(body: Record<string, unknown>, status = 200) {
+    return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' }
+    });
+}
 
 Deno.serve(async (req) => {
-    // Handle CORS preflight
-    if (req.method === 'OPTIONS') {
-        return new Response('ok', { headers: corsHeaders })
+    if (req.method !== 'POST') {
+        return respond({ success: false, message: 'Method not allowed' }, 405);
     }
 
     try {
+        const salt = Deno.env.get('INSTAMOJO_PRIVATE_SALT');
+        if (!salt) {
+            console.error('INSTAMOJO_PRIVATE_SALT is not set; refusing to process payments');
+            return respond({ success: false, message: 'Webhook not configured' }, 500);
+        }
+
         // Instamojo sends data as form-urlencoded
-        const formData = await req.formData()
+        const fields: Record<string, string> = {};
+        for (const [name, value] of (await req.formData()).entries()) {
+            fields[name] = String(value);
+        }
 
-        // Extract payment details from Instamojo webhook
-        const paymentId = formData.get('payment_id') as string
-        const status = formData.get('status') as string
-        const buyerEmail = formData.get('buyer') as string || formData.get('buyer_email') as string
-        const amount = formData.get('amount') as string
-        const purpose = formData.get('purpose') as string
-        const paymentRequestId = formData.get('payment_request_id') as string
+        if (!(await isValidInstamojoMac(fields, salt))) {
+            console.warn('Rejected Instamojo webhook with an invalid signature');
+            return respond({ success: false, message: 'Invalid signature' }, 401);
+        }
 
-        console.log('Instamojo webhook received:', {
-            paymentId,
-            status,
-            buyerEmail,
-            amount,
-            purpose
-        });
+        const paymentId = fields.payment_id;
+        const status = fields.status;
+        const buyerEmail = (fields.buyer || fields.buyer_email || '').trim();
+        const amount = Number(fields.amount);
+        const purpose = fields.purpose || null;
+        const siteUrl = Deno.env.get('NEXT_PUBLIC_SITE_URL') || 'https://smartfitai.in';
 
-        // Initialize Supabase admin client
-        const supabaseUrl = Deno.env.get('SUPABASE_URL')!
-        const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-        const supabase = createClient(supabaseUrl, supabaseServiceKey)
+        console.log('Instamojo webhook verified:', { paymentId, status, amount });
 
-        // Only process successful payments
         if (status !== 'Credit') {
-            console.log('Payment not credited, status:', status);
-            
-            // Trigger payment failure email if email is present
             if (buyerEmail) {
                 try {
-                    const retryLink = `${Deno.env.get('NEXT_PUBLIC_SITE_URL') || 'https://smartfitai.in'}/pricing`;
-                    const failHtml = paymentFailedTemplate(`Instamojo payment status: ${status}`, retryLink);
                     await sendEmail({
                         to: buyerEmail,
                         subject: '⚠️ Payment Transaction Failed - SmartFit AI',
-                        html: failHtml,
+                        html: paymentFailedTemplate('Your payment was not completed.', `${siteUrl}/pricing`),
                         type: 'payment_failed'
                     });
                 } catch (emailErr) {
                     console.error('Failed to send payment failure email:', emailErr);
                 }
             }
-
-            return new Response(
-                JSON.stringify({ success: false, message: 'Payment not credited' }),
-                { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-            )
+            return respond({ success: false, message: 'Payment not credited' });
         }
 
-        // Validate required fields
-        if (!buyerEmail || !amount) {
-            console.error('Missing required fields:', { buyerEmail, amount })
-            return new Response(
-                JSON.stringify({ success: false, message: 'Missing required fields' }),
-                { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-            )
+        if (!paymentId || !buyerEmail || !Number.isFinite(amount) || amount <= 0) {
+            console.error('Missing or invalid payment fields:', { paymentId, amount });
+            return respond({ success: false, message: 'Missing required fields' }, 400);
         }
 
-        // Find user by email
-        const { data: users, error: userError } = await supabase
-            .from('profiles')
-            .select('user_id')
-            .eq('email', buyerEmail.toLowerCase())
-            .limit(1)
+        const supabase = createClient(
+            Deno.env.get('SUPABASE_URL')!,
+            Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+        );
 
-        let userId: string | null = null
+        // One database transaction: record the payment and grant access, or neither.
+        const plan = planForAmount(amount);
+        const { data: result, error } = await supabase.rpc('process_instamojo_payment', {
+            p_payment_id: paymentId,
+            p_buyer_email: buyerEmail,
+            p_amount: amount,
+            p_purpose: purpose,
+            p_duration_days: plan?.days ?? null,
+            p_billing_cycle: plan?.billingCycle ?? null
+        });
+        if (error) throw error;
 
-        if (users && users.length > 0) {
-            userId = users[0].user_id
-        } else {
-            // Try to find in auth.users
-            const { data: authUser } = await supabase.auth.admin.listUsers()
-
-            if (authUser?.users) {
-                const matchedUser = authUser.users.find(u =>
-                    u.email?.toLowerCase() === buyerEmail.toLowerCase()
-                )
-                if (matchedUser) {
-                    userId = matchedUser.id
-                }
-            }
+        if (result.status === 'duplicate') {
+            return respond({ success: true, message: 'Payment already processed' });
         }
 
-        if (!userId) {
-            console.error('User not found for email:', buyerEmail)
-            // Store payment for later reconciliation
-            const { error: pendingError } = await supabase.from('pending_payments').insert({
-                payment_id: paymentId,
-                buyer_email: buyerEmail,
-                amount: parseFloat(amount),
-                purpose: purpose,
-                status: 'pending_user',
-                created_at: new Date().toISOString()
-            })
-            
-            if (pendingError) {
-                console.log('Could not save pending payment:', pendingError)
-            }
-
-            return new Response(
-                JSON.stringify({
-                    success: false,
-                    message: 'User not found. Payment recorded for manual processing.',
-                    email: buyerEmail
-                }),
-                { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-            )
+        if (result.status !== 'activated') {
+            // Kept in instamojo_payments for someone to resolve by hand.
+            console.error('Payment needs manual review:', { paymentId, reason: result.status });
+            return respond({ success: true, message: 'Payment recorded for manual review' });
         }
 
-        // Calculate subscription duration based on amount
-        const amountNum = parseFloat(amount).toFixed(0)
-        const durationDays = PLAN_DURATIONS[amountNum] || 30
-
-        // Get the premium plan ID
-        const { data: plan } = await supabase
-            .from('plans')
-            .select('id, name')
-            .ilike('name', '%prem%')
-            .limit(1)
-            .single()
-
-        const planId = plan?.id || 'premium'
-        const planName = plan?.name || 'Premium'
-
-        // Check if user already has a subscription
-        const { data: existingSub } = await supabase
-            .from('subscriptions')
-            .select('*')
-            .eq('user_id', userId)
-            .eq('status', 'active')
-            .limit(1)
-            .single()
-
-        const now = new Date()
-        let newEndDate: Date
-        let activeSubId: string
-
-        if (existingSub && existingSub.current_period_end) {
-            // Extend existing subscription
-            const currentEnd = new Date(existingSub.current_period_end)
-            const startDate = currentEnd > now ? currentEnd : now
-            newEndDate = new Date(startDate)
-            newEndDate.setDate(newEndDate.getDate() + durationDays)
-
-            activeSubId = existingSub.id
-
-            // Update existing subscription
-            const { error: updateError } = await supabase
-                .from('subscriptions')
-                .update({
-                    current_period_end: newEndDate.toISOString(),
-                    updated_at: now.toISOString()
-                })
-                .eq('id', existingSub.id)
-
-            if (updateError) {
-                console.error('Error updating subscription:', updateError)
-                throw updateError
-            }
-
-            console.log('Subscription extended for user:', userId, 'until:', newEndDate)
-        } else {
-            // Create new subscription
-            newEndDate = new Date(now)
-            newEndDate.setDate(newEndDate.getDate() + durationDays)
-
-            const { data: insertedSub, error: insertError } = await supabase
-                .from('subscriptions')
-                .insert({
-                    user_id: userId,
-                    plan_id: planId,
-                    status: 'active',
-                    billing_cycle: 'monthly',
-                    current_period_start: now.toISOString(),
-                    current_period_end: newEndDate.toISOString(),
-                    cancel_at_period_end: false,
-                    created_at: now.toISOString(),
-                    updated_at: now.toISOString()
-                })
-                .select('id')
-                .single()
-
-            if (insertError || !insertedSub) {
-                console.error('Error inserting subscription:', insertError)
-                throw insertError || new Error("Failed to insert subscription record")
-            }
-
-            activeSubId = insertedSub.id
-            console.log('New subscription created for user:', userId, 'until:', newEndDate)
-        }
-
-        // Insert payment history log
-        const { error: paymentError } = await supabase
-            .from('payments')
-            .insert({
-                user_id: userId,
-                subscription_id: activeSubId,
+        // The payment is committed, so nothing below may fail the webhook.
+        try {
+            const { error: paymentError } = await supabase.from('payments').insert({
+                user_id: result.user_id,
+                subscription_id: result.subscription_id,
                 stripe_payment_intent_id: paymentId,
-                amount: Math.round(parseFloat(amount) * 100), // in cents
+                amount: Math.round(amount * 100), // in paise
                 currency: 'inr',
                 status: 'succeeded',
                 description: purpose || 'Instamojo Plan Subscription Payment'
             });
+            if (paymentError) console.error('Error inserting payment log:', paymentError);
 
-        if (paymentError) {
-            console.error('Error inserting payment log:', paymentError)
-        }
+            const formattedAmount = `₹${amount.toFixed(2)}`;
+            const renewalDate = new Date(result.current_period_end)
+                .toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST';
+            const invoiceUrl = `${siteUrl}/app/profile`;
 
-        // Dispatch transactional emails via Brevo
-        try {
-            const formattedAmount = `₹${parseFloat(amount).toFixed(2)}`;
-            const renewalDateStr = newEndDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) + " IST";
-            const invoiceUrl = `${Deno.env.get('NEXT_PUBLIC_SITE_URL') || 'https://smartfitai.in'}/app/profile`;
-
-            // 1. Send subscription confirmation
-            const subHtml = subscriptionConfirmationTemplate(planName, formattedAmount, paymentId, renewalDateStr, invoiceUrl);
             await sendEmail({
                 to: buyerEmail,
                 subject: '🎉 Subscription Confirmed! Welcome to SmartFit AI Premium',
-                html: subHtml,
+                html: subscriptionConfirmationTemplate('Premium', formattedAmount, paymentId, renewalDate, invoiceUrl),
                 type: 'subscription_confirmation'
             });
-
-            // 2. Send payment success receipt
-            const payHtml = paymentSuccessTemplate(formattedAmount, planName, paymentId, invoiceUrl);
             await sendEmail({
                 to: buyerEmail,
                 subject: '✔️ Payment Successful Receipt - SmartFit AI',
-                html: payHtml,
+                html: paymentSuccessTemplate(formattedAmount, 'Premium', paymentId, invoiceUrl),
                 type: 'payment_success'
             });
-            
-            console.log('Brevo billing emails sent successfully to:', buyerEmail);
-        } catch (emailErr) {
-            console.error('Failed to trigger Brevo notification emails:', emailErr);
+        } catch (followUpErr) {
+            console.error('Payment processed, but follow-up failed:', followUpErr);
         }
 
-        return new Response(
-            JSON.stringify({
-                success: true,
-                message: 'Subscription activated',
-                userId,
-                expiresAt: newEndDate.toISOString()
-            }),
-            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        )
-
+        return respond({ success: true, message: 'Subscription activated' });
     } catch (error: unknown) {
-        console.error('Webhook error:', error)
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-        return new Response(
-            JSON.stringify({ success: false, error: errorMessage }),
-            { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        )
+        // A 500 lets Instamojo retry; the payment was not recorded.
+        console.error('Webhook error:', error);
+        return respond({ success: false, message: 'Internal error' }, 500);
     }
-})
+});

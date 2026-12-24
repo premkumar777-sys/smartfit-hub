@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { streamChat } from "@/lib/streamChat";
 import { toast } from "sonner";
-import { useGamification } from "@/hooks/useGamification";
+import { useGamification, XP_REWARDS } from "@/hooks/useGamification";
 import { useAuth } from "@/hooks/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import { motion, AnimatePresence } from "framer-motion";
@@ -717,6 +717,30 @@ export default function AITrainer() {
     };
 
     // Calculate macros dynamically
+    const handleSaveMacroPlan = async () => {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) {
+            toast.error("Please sign in to save your macro plan.");
+            return;
+        }
+        const { error } = await supabase
+            .from("profiles")
+            .update({
+                daily_calories_target: Math.round(calories),
+                protein_target: protein,
+                carbs_target: carbs,
+                fats_target: fats,
+            })
+            .eq("id", user.id);
+        if (error) {
+            console.error("Could not save macro plan:", error);
+            toast.error("Your macro plan could not be saved. Please try again.");
+            return;
+        }
+        const earned = gamification.recordDietLog();
+        toast.success(`Macro Plan Saved to Member Dashboard!${earned ? ` (+${earned} XP)` : ""}`);
+    };
+
     const calories = goal === "loss" ? weight * 24 : goal === "muscle" ? weight * 32 : weight * 28;
     const protein = Math.round(weight * 2.2);
     const fats = Math.round((calories * 0.25) / 9);
@@ -1110,8 +1134,12 @@ export default function AITrainer() {
                             <div className="pt-2 text-center">
                                 <Button
                                     onClick={() => {
-                                        toast.success("Workout Session Completed! Logged to profile (+50 XP). 🎉");
-                                        gamification.recordWorkoutLog();
+                                        const earned = gamification.recordWorkout(45, XP_REWARDS.TRAINER_WORKOUT);
+                                        toast.success(
+                                            earned > 0
+                                                ? `Workout Session Completed! Logged to profile (+${earned} XP). 🎉`
+                                                : "Workout logged! You already earned today's workout XP."
+                                        );
                                     }}
                                     className="bg-[#22CC66] text-black hover:bg-[#1fb85a] font-bold rounded-xl text-xs px-8 py-3"
                                 >
@@ -1218,10 +1246,7 @@ export default function AITrainer() {
                                     </div>
 
                                     <Button
-                                        onClick={() => {
-                                            toast.success("Macro Plan Saved to Member Dashboard! (+20 XP)");
-                                            gamification.recordDietLog();
-                                        }}
+                                        onClick={handleSaveMacroPlan}
                                         className="w-full bg-[#22CC66] text-black hover:bg-[#1fb85a] font-bold text-xs rounded-xl py-3"
                                     >
                                         Save Macro Plan & Claim +20 XP

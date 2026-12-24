@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { checkIsAdmin } from "@/lib/admin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
@@ -13,7 +14,6 @@ import {
   Users, 
   Dumbbell, 
   Activity,
-  ArrowRight,
   LogOut,
   RefreshCw,
   Video,
@@ -41,7 +41,6 @@ export default function EventsAdmin() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [isAdmin, setIsAdmin] = useState(false);
-  const [password, setPassword] = useState("");
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -286,27 +285,10 @@ export default function EventsAdmin() {
   // Check auth on load
   useEffect(() => {
     const checkAdminAuth = async () => {
-      const isAuth = sessionStorage.getItem("events_admin_auth") === "true";
-      if (isAuth) {
+      if (await checkIsAdmin()) {
         setIsAdmin(true);
         fetchRegistrations();
         return;
-      }
-
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user && user.email === "eslavathpremkumar17@gmail.com") {
-          setIsAdmin(true);
-          sessionStorage.setItem("events_admin_auth", "true");
-          fetchRegistrations();
-          toast({
-            title: "Access Granted",
-            description: "Welcome, Admin eslavathpremkumar17@gmail.com!",
-          });
-          return;
-        }
-      } catch (err) {
-        console.error("Error checking admin auth:", err);
       }
 
       setIsLoading(false);
@@ -316,30 +298,9 @@ export default function EventsAdmin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password === "psainik92") {
-      setIsAdmin(true);
-      sessionStorage.setItem("events_admin_auth", "true");
-      setIsLoading(true);
-      fetchRegistrations();
-      toast({
-        title: "Access Granted",
-        description: "Welcome to the Gym Competition Admin Panel.",
-      });
-    } else {
-      toast({
-        title: "Access Denied",
-        description: "Incorrect password. Please try again.",
-        variant: "destructive",
-      });
-    }
-  };
-
   const handleLogout = async () => {
     stopCameraScanner();
     setIsAdmin(false);
-    sessionStorage.removeItem("events_admin_auth");
     try {
       await supabase.auth.signOut();
       toast({
@@ -447,34 +408,8 @@ export default function EventsAdmin() {
           <div>
             <h2 className="text-2xl font-bold tracking-tight">Admin Authentication</h2>
             <p className="text-zinc-500 text-xs mt-1.5">
-              Enter the competition password to access registration controls.
+              Sign in with an admin account to access registration controls.
             </p>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4 text-left">
-            <div className="space-y-1.5">
-              <label className="text-xs text-zinc-400 font-semibold">Password</label>
-              <Input
-                required
-                type="password"
-                placeholder="Enter password..."
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="bg-black/50 border-white/10 text-white rounded-xl placeholder:text-zinc-700 focus-visible:ring-primary h-11"
-              />
-            </div>
-            <Button
-              type="submit"
-              className="w-full bg-[#00FF9C] hover:bg-[#00e08b] text-black font-extrabold h-11 rounded-xl flex items-center justify-center gap-1 shadow-lg shadow-[#00FF9C]/25 text-sm"
-            >
-              Verify Credentials
-              <ArrowRight className="w-4 h-4" />
-            </Button>
-          </form>
-
-          <div className="relative flex items-center justify-center my-4">
-            <div className="border-t border-white/10 w-full" />
-            <span className="absolute bg-[#111111] px-3 text-xs text-zinc-500">OR</span>
           </div>
 
           <Button

@@ -1,14 +1,12 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { canSendCode, generateOTP, TOO_MANY_CODES } from "../_shared/otp.ts";
+import { DAY, withinLimit } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
-
-function generateOTP(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
 
 serve(async (req) => {
   // Handle CORS preflight requests
@@ -56,6 +54,14 @@ serve(async (req) => {
             { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
           );
         }
+      }
+
+      // Every SMS costs money, so there is also a daily total.
+      if (!(await canSendCode(supabase, req, phone)) || !(await withinLimit(supabase, "sms:all", 200, DAY))) {
+        return new Response(
+          JSON.stringify({ error: TOO_MANY_CODES }),
+          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
       }
 
       // Delete any existing OTPs for this phone
@@ -170,11 +176,19 @@ serve(async (req) => {
         );
       }
 
-      // Increment attempts
-      await supabase
+      // Claim this attempt first, so parallel guesses cannot share one attempt
+      const { data: claimed } = await supabase
         .from("phone_otps")
         .update({ attempts: storedOtp.attempts + 1 })
-        .eq("id", storedOtp.id);
+        .eq("id", storedOtp.id)
+        .eq("attempts", storedOtp.attempts)
+        .select("id");
+      if (!claimed?.length) {
+        return new Response(
+          JSON.stringify({ error: "Please try again." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
 
       // Verify OTP
       if (storedOtp.otp !== otp) {

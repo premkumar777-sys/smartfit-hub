@@ -2,11 +2,8 @@ name: SmartFit AI Daily Push Notifications
 
 on:
   schedule:
-    # 01:30 UTC = 07:00 AM IST (Morning Motivation & Today's Workout Split)
-    # 07:30 UTC = 01:00 PM IST (Lunch & Meal Tracker Check-in)
-    # 13:00 UTC = 06:30 PM IST (Evening Workout Push & Gym Reminder)
-    # 15:30 UTC = 09:00 PM IST (Night Streak Protection Check-in)
-    - cron: '30 1,7,13,15 * * *'
+    # Every 15 minutes. The function sends only to people whose own reminder time has come.
+    - cron: '*/15 * * * *'
   workflow_dispatch: # Allows manual trigger from GitHub Actions UI anytime!
 
 jobs:
@@ -16,16 +13,17 @@ jobs:
     steps:
       - name: Trigger Send-Push-Notification Edge Function
         env:
-          SUPABASE_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          DEFAULT_KEY: "sb_publishable_pvEinEdggSIgILHiSc3uWw_GcPd4J09"
+          PUSH_CRON_SECRET: ${{ secrets.PUSH_CRON_SECRET }}
         run: |
-          KEY="${SUPABASE_KEY:-$DEFAULT_KEY}"
+          if [ -z "$PUSH_CRON_SECRET" ]; then
+            echo "The PUSH_CRON_SECRET repository secret is not set."
+            exit 1
+          fi
           echo "Dispatching SmartFit AI push notifications..."
           RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST \
             "https://qziimtjhbnpwwbjmjlcf.supabase.co/functions/v1/send-push-notification" \
             -H "Content-Type: application/json" \
-            -H "apikey: $KEY" \
-            -H "Authorization: Bearer $KEY" \
+            -H "x-cron-secret: $PUSH_CRON_SECRET" \
             -d '{"action": "daily_cron"}')
           
           BODY=$(echo "$RESPONSE" | sed -e '$d')
@@ -37,6 +35,10 @@ jobs:
           case "$STATUS" in
             2*)
               echo "Push notifications dispatched successfully!"
+              ;;
+            401|403)
+              echo "Push dispatcher refused the request. Check that PUSH_CRON_SECRET matches in GitHub and Supabase."
+              exit 1
               ;;
             404)
               echo "Notice: send-push-notification function is not yet active/deployed on Supabase (HTTP 404)."

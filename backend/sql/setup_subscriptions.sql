@@ -28,7 +28,7 @@ USING (auth.uid() = user_id);
 
 -- 4. Create policy for service role to insert
 CREATE POLICY "Service role can manage subscriptions"
-ON public.subscriptions FOR ALL
+ON public.subscriptions FOR ALL TO service_role
 USING (true)
 WITH CHECK (true);
 

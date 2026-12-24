@@ -1,16 +1,12 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { sendEmail, otpTemplate } from "../_shared/email.ts";
+import { canSendCode, checkEmailOtp, generateOTP, TOO_MANY_CODES } from "../_shared/otp.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
-
-// Generate a 6-digit OTP
-function generateOTP(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
 
 serve(async (req: Request): Promise<Response> => {
   // Handle CORS preflight
@@ -45,6 +41,13 @@ serve(async (req: Request): Promise<Response> => {
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     if (action === "send") {
+      if (!(await canSendCode(supabase, req, email))) {
+        return new Response(
+          JSON.stringify({ error: TOO_MANY_CODES }),
+          { status: 429, headers: { "Content-Type": "application/json", ...corsHeaders } }
+        );
+      }
+
       // Generate OTP
       const generatedOtp = generateOTP();
       const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes for Auth OTP
@@ -100,53 +103,13 @@ serve(async (req: Request): Promise<Response> => {
         );
       }
 
-      // Get stored OTP
-      const { data: otpData, error: fetchError } = await supabase
-          .from("email_otps")
-          .select("*")
-          .eq("email", email.toLowerCase())
-          .single();
-
-      if (fetchError || !otpData) {
+      const otpError = await checkEmailOtp(supabase, email, otp);
+      if (otpError) {
         return new Response(
-          JSON.stringify({ error: "No OTP found for this email. Please request a new one." }),
+          JSON.stringify({ error: otpError }),
           { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
         );
       }
-
-      // Check if OTP is expired
-      if (new Date(otpData.expires_at) < new Date()) {
-        await supabase.from("email_otps").delete().eq("email", email.toLowerCase());
-        return new Response(
-          JSON.stringify({ error: "OTP has expired. Please request a new one." }),
-          { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
-        );
-      }
-
-      // Check attempts
-      if (otpData.attempts >= 5) {
-        await supabase.from("email_otps").delete().eq("email", email.toLowerCase());
-        return new Response(
-          JSON.stringify({ error: "Too many attempts. Please request a new OTP." }),
-          { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
-        );
-      }
-
-      // Verify OTP
-      if (otpData.otp !== otp) {
-        await supabase
-          .from("email_otps")
-          .update({ attempts: otpData.attempts + 1 })
-          .eq("email", email.toLowerCase());
-
-        return new Response(
-          JSON.stringify({ error: "Invalid OTP. Please try again." }),
-          { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } }
-        );
-      }
-
-      // OTP is valid - delete it
-      await supabase.from("email_otps").delete().eq("email", email.toLowerCase());
 
       // Create user if they don't exist, otherwise generate magic link for the existing user
       let isNewUser = false;

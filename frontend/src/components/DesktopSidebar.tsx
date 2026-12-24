@@ -15,6 +15,7 @@ import {
   Box,
   Users,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { useGamification } from "@/hooks/useGamification";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,16 @@ export function DesktopSidebar({ avatarUrl, userName }: DesktopSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { level, xp, nextLevelXp, streakDays } = useGamification();
+  const { level, xp, currentStreak: streakDays } = useGamification();
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+      navigate("/auth");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to sign out");
+    }
+  };
 
   const displayName = userName || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Prem";
   const userAvatar = avatarUrl || user?.user_metadata?.avatar_url || "/prem-avatar.jpg";
@@ -243,7 +253,7 @@ export function DesktopSidebar({ avatarUrl, userName }: DesktopSidebarProps) {
 
           <button
             type="button"
-            onClick={() => logout()}
+            onClick={handleLogout}
             title="Sign out"
             aria-label="Sign out"
             className="w-8 h-8 rounded-xl flex items-center justify-center text-neutral-400 hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"

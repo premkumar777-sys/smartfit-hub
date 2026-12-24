@@ -6,6 +6,7 @@ import {
   unsubscribeFromPush,
   getPreferredReminderTime,
   updateReminderSettings,
+  areStreakRemindersEnabled,
   initLocalNotificationScheduler,
   triggerTestNotification,
 } from "@/lib/pushNotifications";
@@ -17,7 +18,7 @@ export function usePushNotifications(userId?: string | null, userName?: string) 
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [preferredTime, setPreferredTime] = useState<string>(() => getPreferredReminderTime());
-  const [streakReminders, setStreakReminders] = useState(true);
+  const [streakReminders, setStreakReminders] = useState(() => areStreakRemindersEnabled());
 
   useEffect(() => {
     const isSupp = isPushSupported();
@@ -46,6 +47,7 @@ export function usePushNotifications(userId?: string | null, userName?: string) 
         setIsSubscribed(true);
         setPermission("granted");
         setPreferredTime(time);
+        setStreakReminders(true);
         initLocalNotificationScheduler(userName || "Athlete");
         toast.success("Workout Reminders Enabled!", {
           description: `SmartFit AI will keep your streak alive and notify you daily at ${formatTimeDisplay(time)}.`,
@@ -83,13 +85,19 @@ export function usePushNotifications(userId?: string | null, userName?: string) 
 
   const changeReminderTime = async (newTime: string) => {
     setPreferredTime(newTime);
-    await updateReminderSettings(userId, newTime, streakReminders);
+    if (!(await updateReminderSettings(userId, newTime, streakReminders))) {
+      toast.error("Your reminder time could not be saved. Please try again.");
+      return;
+    }
     toast.success(`Reminder time updated to ${formatTimeDisplay(newTime)}`);
   };
 
   const toggleStreakReminders = async (enabled: boolean) => {
     setStreakReminders(enabled);
-    await updateReminderSettings(userId, preferredTime, enabled);
+    if (!(await updateReminderSettings(userId, preferredTime, enabled))) {
+      toast.error("Your reminder setting could not be saved. Please try again.");
+      return;
+    }
     toast.success(enabled ? "Streak Shield alerts enabled" : "Streak Shield alerts muted");
   };
 
