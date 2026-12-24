@@ -50,7 +50,7 @@ export default function Dashboard() {
   });
 
   // Gym check-in state
-  const [isCheckedIn, setIsCheckedIn] = useState(false);
+  const isCheckedIn = gamification.hasCheckedInToday;
 
   useEffect(() => {
     const isGuest = localStorage.getItem("smartfit_guest_plan_active") === "true";
@@ -147,18 +147,15 @@ export default function Dashboard() {
       toast.info("Already checked in today! Great consistency!");
       return;
     }
-    setIsCheckedIn(true);
-    if (gamification?.addXP) {
-      gamification.addXP(30);
-    }
-    toast.success("Checked in at your gym! +30 XP earned! 🏋️");
+    const earned = gamification.recordGymCheckIn();
+    toast.success(`Checked in at your gym! +${earned} XP earned! 🏋️`);
   };
 
   // Level & XP
-  const level = gamification?.level || 1;
-  const xp = gamification?.xp || 150;
-  const nextLevelXp = gamification?.nextLevelXp || 300;
-  const streakDays = gamification?.streak || 1;
+  const level = gamification.level;
+  const xp = gamification.xp;
+  const nextLevelXp = gamification.nextLevelXp;
+  const streakDays = gamification.currentStreak;
 
   if (authLoading || loading) {
     return (

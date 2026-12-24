@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, Link, useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { getFunctionErrorMessage } from "@/lib/functionError";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -164,7 +165,7 @@ export default function Auth() {
       if (error instanceof z.ZodError) {
         toast({
           title: "Validation error",
-          description: error.errors[0].message,
+          description: error.issues[0].message,
           variant: "destructive",
         });
       } else {
@@ -229,7 +230,7 @@ export default function Auth() {
       if (error instanceof z.ZodError) {
         toast({
           title: "Validation error",
-          description: error.errors[0].message,
+          description: error.issues[0].message,
           variant: "destructive",
         });
       } else {
@@ -313,6 +314,19 @@ export default function Auth() {
     }
   };
 
+  const resendCode = async (functionName: string, body: Record<string, unknown>) => {
+    const { error } = await supabase.functions.invoke(functionName, { body });
+    if (error) {
+      toast({
+        title: "Code not sent",
+        description: await getFunctionErrorMessage(error, "Please try again in a moment."),
+        variant: "destructive",
+      });
+      return;
+    }
+    toast({ title: "Code Resent", description: "A new code is on its way to your inbox." });
+  };
+
   // OTP Login Trigger - Step 1: Send OTP
   const handleSendLoginOtp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -331,7 +345,7 @@ export default function Auth() {
         body: { email: email.trim(), action: "send" }
       });
 
-      if (error) throw error;
+      if (error) throw new Error(await getFunctionErrorMessage(error, "Unable to dispatch verification code."));
       if (data.error) throw new Error(data.error);
 
       toast({
@@ -363,7 +377,7 @@ export default function Auth() {
         body: { email: otpEmail, action: "verify", otp: otpCode }
       });
 
-      if (error) throw error;
+      if (error) throw new Error(await getFunctionErrorMessage(error, "Invalid verification code."));
       if (data.error) throw new Error(data.error);
 
       toast({
@@ -407,7 +421,7 @@ export default function Auth() {
         body: { action: "forgot-password", email: email.trim() }
       });
 
-      if (error) throw error;
+      if (error) throw new Error(await getFunctionErrorMessage(error, "Unable to send password reset request."));
       if (data.error) throw new Error(data.error);
 
       toast({
@@ -802,8 +816,7 @@ export default function Auth() {
                         type="button"
                         onClick={() => {
                           setOtpCode("");
-                          supabase.functions.invoke("send-otp", { body: { email: otpEmail, action: "send" } })
-                            .then(() => toast({ title: "Code Resent", description: "A fresh login OTP code has been dispatched." }));
+                          void resendCode("send-otp", { email: otpEmail, action: "send" });
                         }}
                         className="text-xs text-[#00ff9c] hover:underline transition-all"
                       >
@@ -948,8 +961,7 @@ export default function Auth() {
                       type="button"
                       onClick={() => {
                         setOtpCode("");
-                        supabase.functions.invoke("send-email", { body: { action: "signup-otp", email: pendingSignupData?.email } })
-                          .then(() => toast({ title: "Code Resent", description: "Verification OTP code resent." }));
+                        void resendCode("send-email", { action: "signup-otp", email: pendingSignupData?.email });
                       }}
                       className="text-xs text-[#00ff9c] hover:underline transition-all"
                     >

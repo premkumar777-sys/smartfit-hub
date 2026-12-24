@@ -75,7 +75,15 @@ export function useAuth() {
     };
   }, []);
 
+  const logout = async () => {
+    localStorage.removeItem("smartfit_biometric_active_user");
+    sessionStorage.removeItem("smartfit_checkin_prompted");
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
+  };
+
   return {
+    logout,
     user,
     isAuthenticated: !!user,
     isLoading,

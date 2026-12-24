@@ -531,7 +531,7 @@ export default function Settings() {
             {/* Coaching Tone */}
             <button
               type="button"
-              onClick={() => setToneDialogOpen(true)}
+              onClick={() => setToneModalOpen(true)}
               className="w-full flex items-center justify-between p-4 min-h-[64px] text-left hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30 active:bg-neutral-100/60 transition-colors"
             >
               <div>

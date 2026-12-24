@@ -115,13 +115,13 @@ export default function Events() {
   // Check if current user is registered in the gym event registrations table
   const isRegisteredForGymEvent = useMemo(() => {
     if (!user?.id) return false;
-    return leaderboardData.some((reg) => reg.user_id === user.id);
+    return leaderboardData.some((reg) => reg.is_me);
   }, [leaderboardData, user]);
 
   const fetchLeaderboard = async () => {
     try {
       const { data, error } = await supabase
-        .from("gym_event_registrations" as any)
+        .from("event_leaderboard" as any)
         .select("*")
         .order("score", { ascending: false });
 

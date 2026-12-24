@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
+import { useEffect, useCallback } from "react";
+import { create } from "zustand";
 import { supabase } from "@/integrations/supabase/client";
 
 // Types
@@ -29,9 +30,13 @@ export type GamificationData = {
     progressLogs: number;
     lastProgressLogDate: string | null;
     lastWorkoutDate: string | null;
+    lastCheckInDate: string | null;
+    lastDietLogDate: string | null;
 };
 
-const STORAGE_KEY = "smartfit-gamification";
+// Progress is stored per account. The old key was shared by every account on the device.
+const LEGACY_STORAGE_KEY = "smartfit-gamification";
+const storageKey = (userId: string | null) => `${LEGACY_STORAGE_KEY}:${userId ?? "guest"}`;
 
 const defaultData: GamificationData = {
     xp: 0,
@@ -44,6 +49,8 @@ const defaultData: GamificationData = {
     progressLogs: 0,
     lastProgressLogDate: null,
     lastWorkoutDate: null,
+    lastCheckInDate: null,
+    lastDietLogDate: null,
 };
 
 // XP rewards for different actions
@@ -53,6 +60,9 @@ export const XP_REWARDS = {
     CHAT_SESSION: 15,
     PROGRESS_LOG: 25,
     DAILY_LOGIN: 10,
+    TRAINER_WORKOUT: 50,
+    GYM_CHECK_IN: 30,
+    DIET_LOG: 20,
     STREAK_BONUS: 5, // per day of streak
 } as const;
 
@@ -79,97 +89,152 @@ export const getXPProgress = (xp: number): number => {
     return ((xp - xpForCurrentLevel) / (xpForNextLevel - xpForCurrentLevel)) * 100;
 };
 
+type GamificationStore = {
+    data: GamificationData;
+    isLoaded: boolean;
+    userId: string | null;
+    // False when the saved profile could not be read, so we never overwrite it with defaults
+    canSync: boolean;
+};
+
+// One store for the whole app, so every component shows and saves the same progress.
+const useStore = create<GamificationStore>(() => ({
+    data: defaultData,
+    isLoaded: false,
+    userId: null,
+    canSync: false,
+}));
+
+const setData = (update: GamificationData | ((prev: GamificationData) => GamificationData)) => {
+    useStore.setState((state) => ({
+        data: typeof update === "function" ? update(state.data) : update,
+    }));
+};
+
+function readStored(key: string): Partial<GamificationData> | null {
+    try {
+        const stored = localStorage.getItem(key);
+        return stored ? JSON.parse(stored) : null;
+    } catch (e) {
+        console.error("Error parsing stored gamification data", e);
+        return null;
+    }
+}
+
+function latestDate(a: string | null, b: string | null): string | null {
+    if (!a || !b) return a || b;
+    return new Date(a) > new Date(b) ? a : b;
+}
+
+async function loadProgress(userId: string | null) {
+    useStore.setState({ data: defaultData, isLoaded: false, userId, canSync: false });
+
+    const legacy = readStored(LEGACY_STORAGE_KEY);
+    let stored = readStored(storageKey(userId));
+    let data: GamificationData;
+    let canSync = false;
+
+    if (!userId) {
+        data = { ...defaultData, ...(stored ?? legacy) };
+    } else {
+        const { data: profile, error } = await supabase
+            .from("profiles")
+            .select("xp, streak, total_workouts, chat_sessions, progress_logs, updated_at")
+            .eq("id", userId)
+            .single();
+
+        // Another account signed in while this one was loading
+        if (useStore.getState().userId !== userId) return;
+
+        if (profile && !error) {
+            canSync = true;
+            // Take over the old shared copy only when it matches this account
+            if (!stored && legacy?.xp && legacy.xp === profile.xp) {
+                stored = legacy;
+                localStorage.removeItem(LEGACY_STORAGE_KEY);
+            }
+            const local = { ...defaultData, ...stored };
+            const profileDate = profile.updated_at ? new Date(profile.updated_at).toDateString() : null;
+            data = {
+                ...local,
+                xp: profile.xp ?? local.xp,
+                currentStreak: profile.streak ?? local.currentStreak,
+                totalWorkouts: profile.total_workouts ?? local.totalWorkouts,
+                chatSessions: profile.chat_sessions ?? local.chatSessions,
+                progressLogs: profile.progress_logs ?? local.progressLogs,
+                lastActivityDate: latestDate(local.lastActivityDate, profileDate),
+            };
+        } else {
+            console.error("Could not load saved progress:", error?.message);
+            data = { ...defaultData, ...stored };
+        }
+    }
+
+    useStore.setState({ data, isLoaded: true, canSync });
+}
+
+// Saves run one at a time and always finish with the newest data.
+let saving = false;
+let saveAgain = false;
+
+async function syncProfile() {
+    if (saving) {
+        saveAgain = true;
+        return;
+    }
+    saving = true;
+    try {
+        do {
+            saveAgain = false;
+            const { data, userId, canSync } = useStore.getState();
+            if (!userId || !canSync) continue;
+            const { error } = await supabase
+                .from("profiles")
+                .update({
+                    xp: data.xp,
+                    level: getLevelFromXP(data.xp),
+                    streak: data.currentStreak,
+                    total_workouts: data.totalWorkouts,
+                    chat_sessions: data.chatSessions,
+                    progress_logs: data.progressLogs,
+                    updated_at: new Date().toISOString()
+                })
+                .eq("id", userId);
+            if (error) console.error("Could not save progress:", error.message);
+        } while (saveAgain);
+    } finally {
+        saving = false;
+    }
+}
+
+let started = false;
+
+function startStore() {
+    if (started) return;
+    started = true;
+
+    useStore.subscribe((state, previous) => {
+        if (!state.isLoaded || state.data === previous.data) return;
+        localStorage.setItem(storageKey(state.userId), JSON.stringify(state.data));
+        // The first change is the load itself, so there is nothing new to save
+        if (previous.isLoaded) void syncProfile();
+    });
+
+    let current: string | null | undefined;
+    supabase.auth.onAuthStateChange((_event, session) => {
+        const userId = session?.user?.id ?? null;
+        if (userId === current) return;
+        current = userId;
+        // Supabase must finish this callback before it can answer other requests
+        setTimeout(() => void loadProgress(userId), 0);
+    });
+}
+
 export function useGamification() {
-    const [data, setData] = useState<GamificationData>(defaultData);
-    const [isLoaded, setIsLoaded] = useState(false);
+    const data = useStore((state) => state.data);
+    const isLoaded = useStore((state) => state.isLoaded);
 
-    // Load data from Supabase and localStorage on mount
-    useEffect(() => {
-        const loadData = async () => {
-            const { data: { session } } = await supabase.auth.getSession();
-
-            // Try loading from localStorage first for immediate UI
-            const stored = localStorage.getItem(STORAGE_KEY);
-            let initialData = defaultData;
-            if (stored) {
-                try {
-                    initialData = { ...defaultData, ...JSON.parse(stored) };
-                } catch (e) {
-                    console.error("Error parsing stored gamification data", e);
-                }
-            }
-
-            if (session) {
-                // Fetch from Supabase
-                const { data: profile, error } = await supabase
-                    .from("profiles")
-                    .select("xp, level, streak, avatar_emoji, total_workouts, chat_sessions, progress_logs, updated_at")
-                    .eq("id", session.user.id)
-                    .single();
-
-                if (!error && profile) {
-                    const dbLastActivityDate = profile.updated_at ? new Date(profile.updated_at).toDateString() : null;
-                    let resolvedLastActivityDate = dbLastActivityDate;
-                    const localDateStr = initialData.lastActivityDate;
-                    if (localDateStr && dbLastActivityDate) {
-                        const localTime = new Date(localDateStr).getTime();
-                        const dbTime = new Date(dbLastActivityDate).getTime();
-                        if (localTime > dbTime) {
-                            resolvedLastActivityDate = localDateStr;
-                        }
-                    } else if (localDateStr) {
-                        resolvedLastActivityDate = localDateStr;
-                    }
-
-                    initialData = {
-                        ...initialData,
-                        xp: profile.xp || initialData.xp,
-                        currentStreak: profile.streak || initialData.currentStreak,
-                        totalWorkouts: profile.total_workouts || initialData.totalWorkouts,
-                        chatSessions: profile.chat_sessions || initialData.chatSessions,
-                        progressLogs: profile.progress_logs || initialData.progressLogs,
-                        lastActivityDate: resolvedLastActivityDate,
-                    };
-                }
-            }
-
-            setData(initialData);
-            setIsLoaded(true);
-        };
-
-        loadData();
-    }, []);
-
-    // Save data to Supabase and localStorage
-    useEffect(() => {
-        if (!isLoaded) return;
-
-        const saveData = async () => {
-            // Always save to localStorage
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-
-            // Save basic stats to profiles table if authenticated
-            // This is a subset for quick dashboard access
-            const { data: { session } } = await supabase.auth.getSession();
-            if (session) {
-                const level = getLevelFromXP(data.xp);
-                await supabase
-                    .from("profiles")
-                    .update({
-                        xp: data.xp,
-                        level: level,
-                        streak: data.currentStreak,
-                        total_workouts: data.totalWorkouts,
-                        chat_sessions: data.chatSessions,
-                        progress_logs: data.progressLogs,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq("id", session.user.id);
-            }
-        };
-
-        saveData();
-    }, [data, isLoaded]);
+    useEffect(startStore, []);
 
     /**
      * Helper to log activity to activity_logs table for charts/history
@@ -239,10 +304,11 @@ export function useGamification() {
     }, []);
 
     // Record a workout completion
-    const recordWorkout = useCallback((durationMinutes: number = 45) => {
+    const recordWorkout = useCallback((durationMinutes: number = 45, baseXP: number = XP_REWARDS.WORKOUT_GENERATED): number => {
         logActivity('workout', durationMinutes);
 
         const today = new Date().toDateString();
+        let earned = 0;
         const yesterday = new Date(Date.now() - 86400000).toDateString();
 
         setData(prev => {
@@ -266,7 +332,8 @@ export function useGamification() {
             const isAlreadyWorkoutToday = prev.lastWorkoutDate === today;
             const newWorkouts = prev.totalWorkouts + 1;
             const streakBonus = currentStreak * XP_REWARDS.STREAK_BONUS;
-            const xpToAdd = isAlreadyWorkoutToday ? 0 : (XP_REWARDS.WORKOUT_GENERATED + streakBonus);
+            const xpToAdd = isAlreadyWorkoutToday ? 0 : (baseXP + streakBonus);
+            earned = xpToAdd;
 
             const updatedData = {
                 ...prev,
@@ -291,7 +358,25 @@ export function useGamification() {
             console.log(`[Gamification] Workout recorded. Total: ${newWorkouts}, Streak: ${currentStreak}, XP: ${updatedData.xp}`);
             return updatedData;
         });
+
+        return earned;
     }, [checkAchievements, logActivity]);
+
+    // Gym check-in, once a day. Returns the XP earned.
+    const recordGymCheckIn = useCallback((): number => {
+        const today = new Date().toDateString();
+        if (useStore.getState().data.lastCheckInDate === today) return 0;
+        setData(prev => ({ ...prev, xp: prev.xp + XP_REWARDS.GYM_CHECK_IN, lastCheckInDate: today }));
+        return XP_REWARDS.GYM_CHECK_IN;
+    }, []);
+
+    // Saving a macro plan, rewarded once a day. Returns the XP earned.
+    const recordDietLog = useCallback((): number => {
+        const today = new Date().toDateString();
+        if (useStore.getState().data.lastDietLogDate === today) return 0;
+        setData(prev => ({ ...prev, xp: prev.xp + XP_REWARDS.DIET_LOG, lastDietLogDate: today }));
+        return XP_REWARDS.DIET_LOG;
+    }, []);
 
     // Record a chat session
     const recordChatSession = useCallback(() => {
@@ -478,31 +563,9 @@ export function useGamification() {
         return data || [];
     }, []);
 
-    // Reset all data
+    // Reset all data. The store saves the change.
     const resetData = useCallback(async () => {
-        const { data: { session } } = await supabase.auth.getSession();
-
-        // Reset state
         setData(defaultData);
-
-        // Clear localStorage
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultData));
-
-        if (session) {
-            // Update Supabase profiles table
-            await supabase
-                .from("profiles")
-                .update({
-                    xp: 0,
-                    level: 1,
-                    streak: 0,
-                    total_workouts: 0,
-                    chat_sessions: 0,
-                    progress_logs: 0,
-                    lastActivityDate: null
-                })
-                .eq("id", session.user.id);
-        }
     }, []);
 
     // Get current level
@@ -516,6 +579,8 @@ export function useGamification() {
         level,
         xpProgress,
         xpToNextLevel,
+        nextLevelXp: getXPForNextLevel(level),
+        hasCheckedInToday: data.lastCheckInDate === new Date().toDateString(),
         currentStreak: data.currentStreak,
         longestStreak: data.longestStreak,
         totalWorkouts: data.totalWorkouts,
@@ -527,6 +592,8 @@ export function useGamification() {
         // Actions
         awardXP,
         recordWorkout,
+        recordGymCheckIn,
+        recordDietLog,
         recordChatSession,
         recordProgressLog,
         resetData,

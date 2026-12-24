@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { getFunctionErrorMessage } from "@/lib/functionError";
 
 export default function ContactUs() {
     const [name, setName] = useState("");
@@ -40,7 +41,7 @@ export default function ContactUs() {
                 }
             });
 
-            if (error) throw error;
+            if (error) throw new Error(await getFunctionErrorMessage(error, "Failed to dispatch message. Please try again."));
             if (data.error) throw new Error(data.error);
 
             toast.success("🎉 Message sent successfully! We will get back to you shortly.");

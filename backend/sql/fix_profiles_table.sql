@@ -125,11 +125,8 @@ DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile" ON public.profiles
   FOR UPDATE USING (auth.uid() = id);
 
--- Allow leaderboard viewing for authenticated users
 DROP POLICY IF EXISTS "Users can view leaderboard info" ON public.profiles;
-CREATE POLICY "Users can view leaderboard info" ON public.profiles
-  FOR SELECT TO authenticated
-  USING (true);
+-- Leaderboards use the public.leaderboard view: a policy here would expose every column.
 
 -- 4. Ensure updated_at trigger exists
 CREATE OR REPLACE FUNCTION update_updated_at_column()

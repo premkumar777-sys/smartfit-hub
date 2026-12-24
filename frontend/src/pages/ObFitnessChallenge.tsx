@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { checkIsAdmin } from "@/lib/admin";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   Trophy, 
@@ -46,6 +47,15 @@ interface Registration {
   created_at?: string;
 }
 
+interface LeaderboardEntry {
+  id: string;
+  full_name: string;
+  department: string | null;
+  challenge_type: string;
+  score: number;
+  is_me: boolean;
+}
+
 export default function ObFitnessChallenge() {
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -68,7 +78,7 @@ export default function ObFitnessChallenge() {
   const [challengeType, setChallengeType] = useState("pullups");
 
   // Leaderboard States
-  const [leaderboard, setLeaderboard] = useState<Registration[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardTab, setLeaderboardTab] = useState<string>("pullups");
   const [isLeaderboardLoading, setIsLeaderboardLoading] = useState(false);
 
@@ -101,10 +111,7 @@ export default function ObFitnessChallenge() {
         setFullName(user.user_metadata?.username || user.user_metadata?.full_name || "");
         setEmail(user.email || "");
         
-        // Strictly check if email matches admin
-        if (user.email === "eslavathpremkumar17@gmail.com") {
-          setIsAdmin(true);
-        }
+        setIsAdmin(await checkIsAdmin());
 
         // Fetch their registration if exists
         try {
@@ -132,13 +139,13 @@ export default function ObFitnessChallenge() {
     setIsLeaderboardLoading(true);
     try {
       const { data, error } = await supabase
-        .from("gym_event_registrations" as any)
+        .from("event_leaderboard" as any)
         .select("*")
         .order("score", { ascending: false });
 
       if (error) throw error;
       if (data) {
-        setLeaderboard(data as Registration[]);
+        setLeaderboard(data as unknown as LeaderboardEntry[]);
       }
     } catch (err: any) {
       console.error("Error fetching leaderboard:", err.message);
@@ -203,11 +210,6 @@ export default function ObFitnessChallenge() {
         if (!user) throw new Error("User creation failed.");
         userId = user.id;
         setCurrentUser(user);
-
-        // Check if admin signed up
-        if (user.email === "eslavathpremkumar17@gmail.com") {
-          setIsAdmin(true);
-        }
       }
 
       // 2. Insert into `gym_event_registrations`
@@ -1257,7 +1259,7 @@ export default function ObFitnessChallenge() {
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     className={`flex items-center justify-between p-3.5 rounded-2xl border transition-all ${
-                      reg.user_id === currentUser?.id
+                      reg.is_me
                         ? "bg-[#00FF9C]/10 border-[#00FF9C]/40 text-white"
                         : "bg-black/35 border-white/5 hover:border-white/10"
                     }`}
@@ -1276,7 +1278,7 @@ export default function ObFitnessChallenge() {
                       <div>
                         <div className="flex items-center gap-1.5">
                           <span className="font-extrabold text-sm text-white">{reg.full_name}</span>
-                          {reg.user_id === currentUser?.id && (
+                          {reg.is_me && (
                             <span className="text-[9px] bg-[#00FF9C] text-black font-extrabold px-1.5 py-0.5 rounded-md uppercase">You</span>
                           )}
                         </div>

@@ -118,17 +118,12 @@ export async function subscribeToPush(
     const endpoint = subscriptionData.endpoint;
     if (endpoint) {
       try {
-        await supabase.from("user_push_subscriptions").upsert(
-          {
-            endpoint,
-            user_id: userId || null,
-            subscription: subscriptionData,
-            preferred_time: preferredTime,
-            streak_reminders_enabled: true,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "endpoint" }
-        );
+        const { error } = await supabase.rpc("save_push_subscription", {
+          p_subscription: subscriptionData,
+          p_preferred_time: preferredTime,
+          p_reminders_enabled: true,
+        });
+        if (error) throw error;
       } catch (dbErr) {
         console.warn("Could not sync push subscription to Supabase:", dbErr);
       }
@@ -158,10 +153,7 @@ export async function unsubscribeFromPush(userId?: string | null): Promise<boole
     localStorage.removeItem(LOCAL_STORAGE_KEY);
 
     if (endpoint) {
-      await supabase
-        .from("user_push_subscriptions")
-        .update({ streak_reminders_enabled: false, updated_at: new Date().toISOString() })
-        .eq("endpoint", endpoint);
+      await supabase.rpc("disable_push_reminders", { p_endpoint: endpoint });
     } else if (userId) {
       await supabase
         .from("user_push_subscriptions")
@@ -448,21 +440,9 @@ export async function syncExistingPushSubscription(): Promise<void> {
       const endpoint = subscriptionData.endpoint;
 
       if (endpoint) {
-        // Fetch current session if available
-        const { data } = await supabase.auth.getSession();
-        const userId = data?.session?.user?.id || null;
-
-        await supabase.from("user_push_subscriptions").upsert(
-          {
-            endpoint,
-            user_id: userId,
-            subscription: subscriptionData,
-            preferred_time: getPreferredReminderTime(),
-            streak_reminders_enabled: true,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "endpoint" }
-        );
+        // The time and on/off switch are left out, so the saved choices are kept
+        const { error } = await supabase.rpc("save_push_subscription", { p_subscription: subscriptionData });
+        if (error) throw error;
         console.log("Push subscription auto-synced to Supabase for installed device.");
       }
     }

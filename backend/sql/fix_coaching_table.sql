@@ -81,7 +81,7 @@ WITH CHECK (true);
 CREATE POLICY "Users can view own application" 
 ON public.trainer_clients 
 FOR SELECT 
-USING (auth.uid() = user_id OR user_id IS NULL);
+USING (auth.uid() = user_id);
 
 -- Policy to allow managing own clients for trainers
 CREATE POLICY "Trainers can manage their clients" 

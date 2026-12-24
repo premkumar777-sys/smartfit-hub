@@ -29,9 +29,5 @@ DROP POLICY IF EXISTS "Users can view own profile" ON public.profiles;
 CREATE POLICY "Users can view own profile" ON public.profiles
   FOR SELECT USING (auth.uid() = id);
 
--- Allow all authenticated users to view leaderboard info for all profiles
--- Note: We only allow viewing username, xp, level, streak, and avatar_emoji
 DROP POLICY IF EXISTS "Users can view leaderboard info" ON public.profiles;
-CREATE POLICY "Users can view leaderboard info" ON public.profiles
-  FOR SELECT TO authenticated
-  USING (true);
+-- Leaderboards use the public.leaderboard view: a policy here would expose every column.
