@@ -26,3 +26,7 @@ verify_jwt = false
 
 [functions.delete-user-account]
 verify_jwt = false
+
+# Instamojo cannot send a Supabase token; the function checks its signature instead.
+[functions.instamojo-webhook]
+verify_jwt = false

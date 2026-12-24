@@ -16,16 +16,17 @@ jobs:
     steps:
       - name: Trigger Send-Push-Notification Edge Function
         env:
-          SUPABASE_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          DEFAULT_KEY: "sb_publishable_pvEinEdggSIgILHiSc3uWw_GcPd4J09"
+          PUSH_CRON_SECRET: ${{ secrets.PUSH_CRON_SECRET }}
         run: |
-          KEY="${SUPABASE_KEY:-$DEFAULT_KEY}"
+          if [ -z "$PUSH_CRON_SECRET" ]; then
+            echo "The PUSH_CRON_SECRET repository secret is not set."
+            exit 1
+          fi
           echo "Dispatching SmartFit AI push notifications..."
           RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST \
             "https://qziimtjhbnpwwbjmjlcf.supabase.co/functions/v1/send-push-notification" \
             -H "Content-Type: application/json" \
-            -H "apikey: $KEY" \
-            -H "Authorization: Bearer $KEY" \
+            -H "x-cron-secret: $PUSH_CRON_SECRET" \
             -d '{"action": "daily_cron"}')
           
           BODY=$(echo "$RESPONSE" | sed -e '$d')
@@ -37,6 +38,10 @@ jobs:
           case "$STATUS" in
             2*)
               echo "Push notifications dispatched successfully!"
+              ;;
+            401|403)
+              echo "Push dispatcher refused the request. Check that PUSH_CRON_SECRET matches in GitHub and Supabase."
+              exit 1
               ;;
             404)
               echo "Notice: send-push-notification function is not yet active/deployed on Supabase (HTTP 404)."

@@ -31,13 +31,11 @@ AS $$
   SELECT EXISTS (
     SELECT 1 FROM auth.users 
     WHERE id = auth.uid() 
-    AND (
-      LOWER(email) IN (
+    AND email_confirmed_at IS NOT NULL
+    AND LOWER(email) IN (
         'eslavathpremkumar17@gmail.com', 
         'psainik92@gmail.com',
         'admin@smartfitai.in'
-      )
-      OR raw_user_meta_data->>'role' = 'admin'
     )
   );
 $$;

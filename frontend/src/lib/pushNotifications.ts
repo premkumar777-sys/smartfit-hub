@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export const VAPID_PUBLIC_KEY =
+  import.meta.env.VITE_VAPID_PUBLIC_KEY ||
   "BH79WHgkFoMF6I5hs9JKPHVt1NTbWAs5IhNXbY6duWWIOZaxZzp-B21GW-tHAYbIwoEAuCY6v9-4juXBCG4v2_c";
 
 const LOCAL_STORAGE_KEY = "smartfit_push_subscription";
@@ -18,6 +19,29 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
+}
+
+/**
+ * Return this device's push subscription, replacing one made with an older VAPID key.
+ * Push services reject messages signed with a different key from the one subscribed with.
+ */
+async function getOrCreateSubscription(registration: ServiceWorkerRegistration): Promise<PushSubscription> {
+  const currentKey = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
+  const existing = await registration.pushManager.getSubscription();
+
+  if (existing) {
+    const existingKey = existing.options.applicationServerKey;
+    const usesOldKey =
+      existingKey !== null &&
+      new Uint8Array(existingKey).join() !== currentKey.join();
+    if (!usesOldKey) return existing;
+    await existing.unsubscribe();
+  }
+
+  return registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: currentKey as BufferSource,
+  });
 }
 
 export function isPushSupported(): boolean {
@@ -82,14 +106,7 @@ export async function subscribeToPush(
     }
 
     const registration = await navigator.serviceWorker.ready;
-    let subscription = await registration.pushManager.getSubscription();
-
-    if (!subscription) {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-      });
-    }
+    const subscription = await getOrCreateSubscription(registration);
 
     const subscriptionData = subscription.toJSON();
 
@@ -424,15 +441,7 @@ export async function syncExistingPushSubscription(): Promise<void> {
 
   try {
     const registration = await navigator.serviceWorker.ready;
-    let subscription = await registration.pushManager.getSubscription();
-
-    // If permission is already granted but no subscription object, subscribe using public VAPID key
-    if (!subscription) {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-      });
-    }
+    const subscription = await getOrCreateSubscription(registration);
 
     if (subscription) {
       const subscriptionData = subscription.toJSON();
