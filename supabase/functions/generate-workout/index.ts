@@ -3,6 +3,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import { withinUserLimits } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
     "Access-Control-Allow-Origin": "*",
@@ -46,6 +47,18 @@ serve(async (req) => {
         }
 
 
+        const limiter = createClient(
+            Deno.env.get("SUPABASE_URL") ?? "",
+            Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+            { auth: { persistSession: false } }
+        );
+        if (!(await withinUserLimits(limiter, "workout", user.id, 10, 30))) {
+            return new Response(
+                JSON.stringify({ error: "You have reached the workout plan limit for now. Please try again later." }),
+                { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+        }
+
         const { age, weight, height, bmi, goal, customPrompt } = await req.json();
 
         // Get Groq API key
@@ -83,7 +96,7 @@ serve(async (req) => {
 
         if (isChatMode) {
             // Chat mode - use custom prompt directly with conversational AI
-            prompt = customPrompt;
+            prompt = customPrompt.slice(0, 4000);
             systemMessage = `You are SmartFit AI, a friendly and knowledgeable fitness coach. You're like a supportive gym buddy who happens to be an expert.
 
 Your personality:

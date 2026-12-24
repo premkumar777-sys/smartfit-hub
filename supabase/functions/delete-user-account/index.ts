@@ -62,30 +62,30 @@ serve(async (req) => {
     const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
     const userId = user.id;
 
-    console.log(`[AccountDeletion] Initiating full data purge for user ${userId} (${user.email})`);
+    console.log(`[AccountDeletion] Initiating full data purge for user ${userId}`);
 
-    // A. Clean up storage files (nutrition photos, avatar, etc.)
-    try {
-      const { data: files } = await adminClient.storage.from("nutrition-images").list(userId);
-      if (files && files.length > 0) {
-        const filePaths = files.map((f) => `${userId}/${f.name}`);
-        await adminClient.storage.from("nutrition-images").remove(filePaths);
+    // A. Remove every file the user uploaded. The list is limited, so repeat until empty.
+    for (let round = 0; ; round++) {
+      const { data: files, error: listError } = await adminClient.rpc("list_user_files", { p_user_id: userId });
+      if (listError) throw listError;
+      if (!files?.length) break;
+      if (round >= 20) throw new Error("Some files could not be removed. Please try again.");
+
+      const byBucket = new Map<string, string[]>();
+      for (const file of files) {
+        byBucket.set(file.bucket_id, [...(byBucket.get(file.bucket_id) || []), file.name]);
       }
-    } catch (storageErr) {
-      console.warn("[AccountDeletion] Storage cleanup notice:", storageErr);
+      for (const [bucket, names] of byBucket) {
+        const { error: removeError } = await adminClient.storage.from(bucket).remove(names);
+        if (removeError) throw removeError;
+      }
     }
 
-    // B. Delete records from database tables
-    await adminClient.from("user_push_subscriptions").delete().eq("user_id", userId);
-    await adminClient.from("cookie_consent_logs").delete().eq("user_id", userId);
-    await adminClient.from("nutrition_logs").delete().eq("user_id", userId);
-    await adminClient.from("completed_workouts").delete().eq("user_id", userId);
-    await adminClient.from("workout_sessions").delete().eq("user_id", userId);
-    await adminClient.from("subscriptions").delete().eq("user_id", userId);
-    await adminClient.from("gym_event_registrations").delete().eq("user_id", userId);
-    await adminClient.from("profiles").delete().eq("id", userId);
+    // B. Remove rows that are not deleted along with the login
+    const { error: dataError } = await adminClient.rpc("delete_user_data", { p_user_id: userId });
+    if (dataError) throw dataError;
 
-    // C. Permanently delete user from Supabase Auth
+    // C. Permanently delete the login. The profile, workouts, meals and other rows go with it.
     const { error: deleteAuthError } = await adminClient.auth.admin.deleteUser(userId);
     if (deleteAuthError) {
       console.error("[AccountDeletion] Failed to delete auth user:", deleteAuthError);

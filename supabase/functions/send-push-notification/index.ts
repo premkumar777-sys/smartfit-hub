@@ -377,99 +377,46 @@ serve(async (req: Request): Promise<Response> => {
 
     // Action 3: Scheduled Daily Cron Alert / Batch Reminders
     if (action === "daily_cron" || action === "batch_reminders") {
-      const now = new Date();
-      const currentHour = now.getUTCHours();
-      const currentMinute = now.getUTCMinutes();
-      const currentTimeStr = `${String(currentHour).padStart(2, "0")}:${String(currentMinute).padStart(2, "0")}`;
+      let processedCount = 0;
+      let sentCount = 0;
 
-      // Query active subscriptions with streak_reminders_enabled
-      const { data: subscriptions, error } = await supabase
-        .from("user_push_subscriptions")
-        .select("id, user_id, subscription, preferred_time, days_inactive, last_notified_at")
-        .eq("streak_reminders_enabled", true);
+      // Each batch is marked before sending, so overlapping runs never remind twice
+      while (true) {
+        const { data: batch, error } = await supabase.rpc("claim_due_reminders", { p_limit: 100 });
+        if (error) return json({ error: error.message }, 500);
+        if (!batch?.length) break;
 
-      if (error) {
-        return new Response(
-          JSON.stringify({ error: error.message }),
-          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        const userIds = batch.map((sub: any) => sub.user_id).filter(Boolean);
+        const { data: profiles } = await supabase
+          .from("profiles")
+          .select("id, full_name, username")
+          .in("id", userIds);
+        const names = new Map(
+          (profiles || []).map((p: any) => [p.id, p.full_name?.split(" ")[0] || p.username])
         );
+
+        const outcomes = await Promise.all(
+          batch.map(async (sub: any) => {
+            const reminder = getAdaptiveReminder(sub.days_inactive || 0, names.get(sub.user_id) || "Athlete");
+            const result = await dispatchPushToDevice(sub.subscription, {
+              title: reminder.title,
+              body: reminder.body,
+              icon: "/pwa-192x192.png",
+              badge: "/favicon.png",
+              image: "/hero-cyber-athlete.jpg",
+              data: { url: "/app/today" },
+            });
+            if (result.expired) {
+              await supabase.from("user_push_subscriptions").delete().eq("id", sub.id);
+            }
+            return result.success;
+          })
+        );
+        processedCount += batch.length;
+        sentCount += outcomes.filter(Boolean).length;
       }
 
-      const results = [];
-      const oneDayAgo = new Date(Date.now() - 20 * 60 * 60 * 1000); // 20 hours threshold to avoid duplicate notifications on same day
-
-      for (const sub of (subscriptions || [])) {
-        if (!sub.subscription) continue;
-
-        // Auto-purge any dummy test endpoints from earlier verification
-        if (sub.endpoint?.includes("test.fcm.googleapis.com") || sub.endpoint?.includes("test-verification-token")) {
-          await supabase.from("user_push_subscriptions").delete().eq("id", sub.id);
-          expiredPruned++;
-          continue;
-        }
-
-        // Skip if notified in the last 20 hours
-        if (sub.last_notified_at && new Date(sub.last_notified_at) > oneDayAgo) {
-          continue;
-        }
-
-        let athleteName = "Athlete";
-        if (sub.user_id) {
-          const { data: profile } = await supabase
-            .from("profiles")
-            .select("full_name, username")
-            .eq("id", sub.user_id)
-            .single();
-
-          if (profile) {
-            athleteName = profile.full_name?.split(" ")[0] || profile.username || "Athlete";
-          }
-        }
-
-        const reminder = getAdaptiveReminder(sub.days_inactive || 0, athleteName);
-
-        const payload: PushPayload = {
-          title: reminder.title,
-          body: reminder.body,
-          icon: "/pwa-192x192.png",
-          badge: "/favicon.png",
-          image: "/hero-cyber-athlete.jpg",
-          data: { url: "/app/today" },
-        };
-
-        const dispatchResult = await dispatchPushToDevice(sub.subscription, payload);
-
-        if (dispatchResult.expired) {
-          await supabase.from("user_push_subscriptions").delete().eq("id", sub.id);
-        } else {
-          await supabase
-            .from("user_push_subscriptions")
-            .update({
-              last_notified_at: now.toISOString(),
-              updated_at: now.toISOString(),
-            })
-            .eq("id", sub.id);
-        }
-
-        results.push({
-          id: sub.id,
-          userId: sub.user_id || "anonymous",
-          name: athleteName,
-          title: reminder.title,
-          success: dispatchResult.success,
-          sentAt: now.toISOString(),
-        });
-      }
-
-      return new Response(
-        JSON.stringify({
-          success: true,
-          processedCount: results.length,
-          currentTimeUTC: currentTimeStr,
-          notificationsSent: results,
-        }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json({ success: true, processedCount, sentCount }, 200);
     }
 
     return new Response(

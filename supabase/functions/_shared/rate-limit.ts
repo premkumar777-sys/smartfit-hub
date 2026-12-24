@@ -31,3 +31,17 @@ export async function withinLimit(
   if (error) console.error("[rate-limit] Counter unavailable:", error);
   return !error && data === true;
 }
+
+// Hourly and daily limits for one signed-in user of a paid AI feature.
+export async function withinUserLimits(
+  client: RpcClient,
+  feature: string,
+  userId: string,
+  perHour: number,
+  perDay: number
+): Promise<boolean> {
+  return (
+    (await withinLimit(client, `${feature}:hour:${userId}`, perHour, HOUR)) &&
+    (await withinLimit(client, `${feature}:day:${userId}`, perDay, DAY))
+  );
+}

@@ -6,6 +6,15 @@ export const VAPID_PUBLIC_KEY =
 
 const LOCAL_STORAGE_KEY = "smartfit_push_subscription";
 const LOCAL_REMINDER_TIME_KEY = "smartfit_preferred_reminder_time";
+const LOCAL_OPT_OUT_KEY = "smartfit_push_opted_out";
+const LOCAL_STREAK_REMINDERS_KEY = "smartfit_streak_reminders";
+
+const getTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+
+/** Whether reminders are switched on for this device */
+export function areStreakRemindersEnabled(): boolean {
+  return localStorage.getItem(LOCAL_STREAK_REMINDERS_KEY) !== "false";
+}
 
 /**
  * Convert URL-safe base64 string to Uint8Array for applicationServerKey
@@ -113,6 +122,8 @@ export async function subscribeToPush(
     // Persist locally for guest / offline mode
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(subscriptionData));
     localStorage.setItem(LOCAL_REMINDER_TIME_KEY, preferredTime);
+    localStorage.removeItem(LOCAL_OPT_OUT_KEY);
+    localStorage.removeItem(LOCAL_STREAK_REMINDERS_KEY);
 
     // Sync to Supabase for all installed devices (both authenticated and guest athletes)
     const endpoint = subscriptionData.endpoint;
@@ -122,6 +133,7 @@ export async function subscribeToPush(
           p_subscription: subscriptionData,
           p_preferred_time: preferredTime,
           p_reminders_enabled: true,
+          p_timezone: getTimezone(),
         });
         if (error) throw error;
       } catch (dbErr) {
@@ -141,6 +153,9 @@ export async function subscribeToPush(
  */
 export async function unsubscribeFromPush(userId?: string | null): Promise<boolean> {
   if (!isPushSupported()) return false;
+
+  // Remember the choice, or the next app start would sign this device up again
+  localStorage.setItem(LOCAL_OPT_OUT_KEY, "true");
 
   try {
     const registration = await navigator.serviceWorker.ready;
@@ -186,9 +201,24 @@ export async function updateReminderSettings(
 ): Promise<boolean> {
   try {
     localStorage.setItem(LOCAL_REMINDER_TIME_KEY, preferredTime);
+    localStorage.setItem(LOCAL_STREAK_REMINDERS_KEY, String(streakReminders));
 
+    // This device, whether or not anyone is signed in
+    const registration = await navigator.serviceWorker?.getRegistration();
+    const subscription = await registration?.pushManager?.getSubscription();
+    if (subscription) {
+      const { error } = await supabase.rpc("save_push_subscription", {
+        p_subscription: subscription.toJSON(),
+        p_preferred_time: preferredTime,
+        p_reminders_enabled: streakReminders,
+        p_timezone: getTimezone(),
+      });
+      if (error) throw error;
+    }
+
+    // The same person's other devices
     if (userId) {
-      await supabase
+      const { error } = await supabase
         .from("user_push_subscriptions")
         .update({
           preferred_time: preferredTime,
@@ -196,6 +226,7 @@ export async function updateReminderSettings(
           updated_at: new Date().toISOString(),
         })
         .eq("user_id", userId);
+      if (error) throw error;
     }
     return true;
   } catch (err) {
@@ -217,6 +248,7 @@ export function initLocalNotificationScheduler(name: string = "Athlete") {
 
   const checkAndNotify = async () => {
     if (Notification.permission !== "granted") return;
+    if (localStorage.getItem(LOCAL_OPT_OUT_KEY) || !areStreakRemindersEnabled()) return;
 
     const preferredTime = getPreferredReminderTime(); // e.g. "18:30"
     const now = new Date();
@@ -242,7 +274,8 @@ export function initLocalNotificationScheduler(name: string = "Athlete") {
             image: "/hero-cyber-athlete.jpg",
             data: { url: "/app/today" },
             vibrate: [200, 100, 200, 100, 200],
-            tag: "smartfit-daily-reminder",
+            // Same tag as sw-push-handler.js, so the server reminder replaces this one
+            tag: "smartfit-reminder",
             renotify: true,
             actions: [
               { action: "start", title: "🔥 Start Workout" },
@@ -430,6 +463,7 @@ export async function triggerDailyCronPush(): Promise<{
 export async function syncExistingPushSubscription(): Promise<void> {
   if (typeof window === "undefined" || !isPushSupported()) return;
   if (getNotificationPermission() !== "granted") return;
+  if (localStorage.getItem(LOCAL_OPT_OUT_KEY)) return;
 
   try {
     const registration = await navigator.serviceWorker.ready;
@@ -441,7 +475,10 @@ export async function syncExistingPushSubscription(): Promise<void> {
 
       if (endpoint) {
         // The time and on/off switch are left out, so the saved choices are kept
-        const { error } = await supabase.rpc("save_push_subscription", { p_subscription: subscriptionData });
+        const { error } = await supabase.rpc("save_push_subscription", {
+          p_subscription: subscriptionData,
+          p_timezone: getTimezone(),
+        });
         if (error) throw error;
         console.log("Push subscription auto-synced to Supabase for installed device.");
       }

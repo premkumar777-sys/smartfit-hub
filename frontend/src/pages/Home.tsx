@@ -1,6 +1,6 @@
 // SmartFit AI - Home Page
 import { Button } from "@/components/ui/button";
-import { ArrowRight, Clock, Shield, Star, Activity, Zap, CheckCircle2 } from "lucide-react";
+import { ArrowRight, Clock, Shield, Activity, Zap, CheckCircle2 } from "lucide-react";
 import { Link, Navigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { useAuth } from "@/hooks/use-auth";
@@ -213,20 +213,6 @@ const Home = () => {
               )}
             </motion.div>
 
-            {/* Social Proof Trust Badge */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.5, delay: 0.3 }}
-              className="flex items-center justify-center gap-1.5 text-xs text-white/50 font-medium pt-1"
-            >
-              <span className="text-amber-400">★</span>
-              <span className="font-semibold text-white/80">4.9 Athlete Rating</span>
-              <span>•</span>
-              <span>10,000+ Workouts Logged</span>
-            </motion.div>
-
-
           </div>
         </div>
         {/* End main content */}
@@ -241,7 +227,7 @@ const Home = () => {
           {/* Left Text */}
           <div className="shrink-0 text-center md:text-left">
             <p className="text-xs sm:text-sm font-medium text-gray-300 whitespace-nowrap">
-              Trusted by <span className="font-bold text-white">11,000+</span> Gym Goers & Elite Fitness Centers
+              Built for Gym Goers & Fitness Centers
             </p>
           </div>
 
@@ -321,7 +307,7 @@ const Home = () => {
               Ready to <span className="text-gradient">Transform</span> Your Life?
             </h2>
             <p className="text-lg md:text-xl leading-relaxed text-gray-300 mb-10 max-w-prose mx-auto">
-              Join 11,000+ athletes already training smarter with personalized AI-powered workouts and nutrition plans
+              Train smarter with personalized AI-powered workouts and nutrition plans
             </p>
             <Button asChild variant="hero" size="xl">
               <Link to="/onboarding/basics">
@@ -335,10 +321,6 @@ const Home = () => {
               <span className="text-gray-600">·</span>
               <span className="text-sm text-gray-400 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-blue-400" /> 24/7 AI support
-              </span>
-              <span className="text-gray-600">·</span>
-              <span className="text-sm text-gray-400 flex items-center gap-1.5">
-                <Star className="w-3.5 h-3.5 text-yellow-400" /> 4.9 / 5 rated
               </span>
             </div>
           </div>
