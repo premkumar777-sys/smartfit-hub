@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { supabase } from "@/integrations/supabase/client";
+import { showUpgradePrompt, toFunctionError, UpgradeRequiredError } from "@/lib/functionError";
 import { compressFoodImage } from "@/lib/imageCompressor";
 
 const IMAGE_BUCKET = "nutrition-images";
@@ -193,21 +194,6 @@ const toDbNutritionPayload = (summary: NutritionSummary, totalWeight: number) =>
   sugar: summary.sugar === null ? null : Number(summary.sugar.toFixed(1)),
   sodium_mg: summary.sodium_mg === null ? null : Math.round(summary.sodium_mg),
 });
-
-const extractEdgeFunctionError = async (error: any, fallback: string): Promise<string> => {
-  if (!error) return fallback;
-  try {
-    if (error.context && typeof error.context.json === "function") {
-      const errJson = await error.context.json();
-      if (errJson?.error) return errJson.error;
-      if (errJson?.message) return errJson.message;
-    }
-  } catch (_) {}
-  if (error.message && !error.message.toLowerCase().includes("non-2xx")) {
-    return error.message;
-  }
-  return fallback;
-};
 
 export default function Nutrition() {
   const navigate = useNavigate();
@@ -632,8 +618,7 @@ export default function Nutrition() {
         },
       });
       if (error) {
-        const errorMsg = await extractEdgeFunctionError(error, "AI meal analysis is temporarily unavailable. Please try again.");
-        throw new Error(errorMsg);
+        throw await toFunctionError(error, "AI meal analysis is temporarily unavailable. Please try again.");
       }
       if (data?.error) throw new Error(data.error);
 
@@ -655,6 +640,10 @@ export default function Nutrition() {
     } catch (error) {
       await clearTemporaryImage(path);
       console.error("Meal analysis failed:", error);
+      if (error instanceof UpgradeRequiredError) {
+        showUpgradePrompt(error.message, navigate);
+        return;
+      }
       const msg = error instanceof Error ? error.message : "Please try again with a clearer photo.";
       toast.error("Food Scanner", {
         description: msg,
@@ -679,6 +668,10 @@ export default function Nutrition() {
         return { ...current, items };
       });
     } catch (error) {
+      if (error instanceof UpgradeRequiredError) {
+        showUpgradePrompt(error.message, navigate);
+        return;
+      }
       toast.error("Couldn't update this food estimate", {
         description: error instanceof Error ? error.message : "Please try again.",
       });
@@ -719,8 +712,7 @@ export default function Nutrition() {
       body: { type: "estimate-item", imagePath, name: name.trim(), weightGrams: grams },
     });
     if (error) {
-      const errorMsg = await extractEdgeFunctionError(error, "Food item estimation failed. Please try again.");
-      throw new Error(errorMsg);
+      throw await toFunctionError(error, "Food item estimation failed. Please try again.");
     }
     if (data?.error) throw new Error(data.error);
     return data.item as FoodItem;
@@ -755,6 +747,10 @@ export default function Nutrition() {
       setNewFoodName("");
       setNewFoodWeight("");
     } catch (error) {
+      if (error instanceof UpgradeRequiredError) {
+        showUpgradePrompt(error.message, navigate);
+        return;
+      }
       toast.error("Couldn't estimate that food item", {
         description: error instanceof Error ? error.message : "Please try again.",
       });
@@ -852,6 +848,10 @@ export default function Nutrition() {
       if (!estimate) return;
       setEditedItems((items) => items.map((current, itemIndex) => itemIndex === index ? estimate : current));
     } catch (error) {
+      if (error instanceof UpgradeRequiredError) {
+        showUpgradePrompt(error.message, navigate);
+        return;
+      }
       toast.error("Couldn't update this food estimate", {
         description: error instanceof Error ? error.message : "Please try again.",
       });
@@ -886,6 +886,10 @@ export default function Nutrition() {
       setNewFoodName("");
       setNewFoodWeight("");
     } catch (error) {
+      if (error instanceof UpgradeRequiredError) {
+        showUpgradePrompt(error.message, navigate);
+        return;
+      }
       toast.error("Couldn't estimate that food item", {
         description: error instanceof Error ? error.message : "Please try again.",
       });

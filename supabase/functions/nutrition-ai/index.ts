@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { withinUserLimits } from "../_shared/rate-limit.ts";
+import { UPGRADE_REQUIRED, useFreeAllowance } from "../_shared/plan-limits.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -153,7 +154,19 @@ function calculateSummary(items: FoodItem[]) {
   };
 }
 
+// Set once a free use has been counted, so a failed request can give it back
+interface Usage {
+  refund?: () => Promise<void>;
+}
+
 serve(async (req) => {
+  const usage: Usage = {};
+  const response = await handleRequest(req, usage);
+  if (!response.ok) await usage.refund?.();
+  return response;
+});
+
+async function handleRequest(req: Request, usage: Usage): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   if (req.method !== "POST") return respond({ error: "Method not allowed." }, 405);
 
@@ -188,9 +201,13 @@ serve(async (req) => {
     const limiter = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
       auth: { persistSession: false },
     });
-    if (!(await withinUserLimits(limiter, "meal", user.id, 20, 50))) {
+    const feature = type === "analyze" ? "mealScan" : "mealItem";
+    if (!(await withinUserLimits(limiter, feature, user.id, 20, 50))) {
       return respond({ error: "You have reached the meal scan limit for now. Please try again later." }, 429);
     }
+    const freeUse = await useFreeAllowance(limiter, feature, user.id);
+    if (!freeUse.allowed) return respond({ error: freeUse.message, code: UPGRADE_REQUIRED }, 403);
+    usage.refund = freeUse.refund;
 
     const imageData = await getImageData(client, user.id, imagePath);
 
@@ -334,4 +351,4 @@ If the photo is too dark or blurry to identify food, set status='unclear'.`;
     console.error("[nutrition-ai] Error:", error);
     return respond({ error: error?.message || "Nutrition analysis failed. Please try again." }, 500);
   }
-});
+}

@@ -6,13 +6,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Loader2, CheckCircle, XCircle, Crown } from "lucide-react";
 import { toast } from "sonner";
+import { toFunctionError } from "@/lib/functionError";
 
 export default function PaymentSuccess() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
-    const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
+    const [status, setStatus] = useState<"loading" | "success" | "pending" | "error">("loading");
     const [message, setMessage] = useState("We are verifying your transaction...");
-    const [expiryDate, setExpiryDate] = useState<string | null>(null);
 
     useEffect(() => {
         const processPaymentVerification = async () => {
@@ -45,44 +45,36 @@ export default function PaymentSuccess() {
                     return;
                 }
 
-                // Poll database for subscription activation status (driven by backend webhook)
-                let attempts = 0;
-                const maxAttempts = 12; // 18 seconds total
-                const delayMs = 1500;
-                let activeSubscription = null;
-
-                while (attempts < maxAttempts) {
-                    attempts++;
-                    console.log(`[PaymentSuccess] Checking database for subscription (Attempt ${attempts}/${maxAttempts})...`);
-                    
-                    const { data: sub, error: subError } = await supabase
-                        .from("subscriptions")
-                        .select("id, status, current_period_end")
-                        .eq("user_id", user.id)
-                        .eq("status", "active")
-                        .order("current_period_end", { ascending: false })
-                        .limit(1)
-                        .maybeSingle();
-
-                    if (sub && new Date(sub.current_period_end) > new Date()) {
-                        activeSubscription = sub;
-                        break;
+                // Our server asks Instamojo about this payment. It can take a few seconds to settle.
+                for (let attempt = 1; attempt <= 6; attempt++) {
+                    const { data, error } = await supabase.functions.invoke("instamojo-checkout", {
+                        body: { action: "confirm", paymentId, paymentRequestId },
+                    });
+                    if (error?.context?.status === 400 || error?.context?.status === 404) {
+                        throw await toFunctionError(error, "This payment could not be found.");
                     }
 
-                    // Wait for webhook execution
-                    await new Promise((resolve) => setTimeout(resolve, delayMs));
+                    if (data?.status === "active") {
+                        const formattedDate = new Date(data.currentPeriodEnd).toLocaleDateString();
+                        setStatus("success");
+                        setMessage(`Your Pro subscription has been verified and is active until ${formattedDate}!`);
+                        toast.success("🎉 Pro subscription activated successfully!");
+                        return;
+                    }
+                    if (data?.status === "failed") {
+                        setStatus("error");
+                        setMessage("Payment was not successful. Please try again or contact support.");
+                        return;
+                    }
+                    if (data?.status === "review") break;
+
+                    await new Promise((resolve) => setTimeout(resolve, 3000));
                 }
 
-                if (activeSubscription) {
-                    const formattedDate = new Date(activeSubscription.current_period_end).toLocaleDateString();
-                    setExpiryDate(formattedDate);
-                    setStatus("success");
-                    setMessage(`Your Pro subscription has been verified and is active until ${formattedDate}!`);
-                    toast.success("🎉 Pro subscription activated successfully!");
-                } else {
-                    setStatus("error");
-                    setMessage("Your payment is being processed. It may take a moment to update your profile. Please refresh this page in a minute or contact support.");
-                }
+                setStatus("pending");
+                setMessage(
+                    `We are still checking your payment. Please don't pay again. If Pro is not active in a few minutes, contact support with this reference: ${paymentId}`
+                );
 
             } catch (error: any) {
                 console.error("PaymentSuccess verification error:", error);
@@ -116,12 +108,18 @@ export default function PaymentSuccess() {
                                 </CardTitle>
                             </>
                         )}
+                        {status === "pending" && (
+                            <>
+                                <Loader2 className="w-16 h-16 mx-auto mb-4 text-amber-400" />
+                                <CardTitle className="text-amber-400 text-xl font-bold">Still Checking Your Payment</CardTitle>
+                            </>
+                        )}
                         {status === "error" && (
                             <>
                                 <div className="w-20 h-20 mx-auto mb-4 bg-red-500/10 border border-red-500/25 rounded-full flex items-center justify-center text-red-500">
                                     <XCircle className="w-12 h-12" />
                                 </div>
-                                <CardTitle className="text-red-500 text-2xl font-black">Payment Pending / Failed</CardTitle>
+                                <CardTitle className="text-red-500 text-2xl font-black">Payment Not Completed</CardTitle>
                             </>
                         )}
                     </CardHeader>
@@ -140,6 +138,15 @@ export default function PaymentSuccess() {
                                     Go to Dashboard
                                 </Button>
                             </div>
+                        )}
+
+                        {status === "pending" && (
+                            <Button
+                                onClick={() => window.location.reload()}
+                                className="w-full bg-zinc-800 hover:bg-zinc-700 text-white font-bold h-11 rounded-xl text-xs uppercase tracking-wider transition-all"
+                            >
+                                Check Again
+                            </Button>
                         )}
 
                         {status === "error" && (

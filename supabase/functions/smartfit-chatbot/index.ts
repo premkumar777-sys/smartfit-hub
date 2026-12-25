@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
-import { clientIp, DAY, HOUR, withinLimit } from "../_shared/rate-limit.ts";
+import { clientIp, DAY, withinLimit, withinUserLimits } from "../_shared/rate-limit.ts";
+import { UPGRADE_REQUIRED, useFreeAllowance } from "../_shared/plan-limits.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,8 +10,10 @@ const corsHeaders = {
 
 const MAX_TEXT = 2000;
 
-// Visitors may chat without an account, within tighter limits than signed-in users.
-async function chatAllowed(req: Request): Promise<boolean> {
+type ChatAccess = { refund: () => Promise<void> } | { status: number; error: string; code?: string };
+
+// Visitors may chat without an account, up to the same daily number as the free plan.
+async function checkChatAccess(req: Request): Promise<ChatAccess> {
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
@@ -19,11 +22,22 @@ async function chatAllowed(req: Request): Promise<boolean> {
   const token = (req.headers.get("Authorization") || "").replace(/^Bearer /i, "");
   const { data } = await supabase.auth.getUser(token);
 
-  if (data?.user) return withinLimit(supabase, `chat:user:${data.user.id}`, 60, HOUR);
-  return (
-    (await withinLimit(supabase, `chat:ip:${clientIp(req)}`, 20, HOUR)) &&
-    (await withinLimit(supabase, "chat:guests", 1000, DAY))
-  );
+  if (data?.user) {
+    if (!(await withinUserLimits(supabase, "chat", data.user.id, 60, 200))) {
+      return { status: 429, error: "You have reached the chat limit for now. Please try again later." };
+    }
+    const freeUse = await useFreeAllowance(supabase, "chat", data.user.id);
+    return freeUse.allowed
+      ? { refund: freeUse.refund }
+      : { status: 403, error: freeUse.message, code: UPGRADE_REQUIRED };
+  }
+
+  const guestAllowed =
+    (await withinLimit(supabase, `chat:ip:${clientIp(req)}`, 20, DAY)) &&
+    (await withinLimit(supabase, "chat:guests", 1000, DAY));
+  return guestAllowed
+    ? { refund: async () => {} }
+    : { status: 429, error: "You have reached today's visitor chat limit. Sign in to keep chatting." };
 }
 
 // Keep each value short, so the context cannot be used to send huge prompts.
@@ -111,10 +125,11 @@ serve(async (req) => {
       );
     }
 
-    if (!(await chatAllowed(req))) {
+    const access = await checkChatAccess(req);
+    if ("error" in access) {
       return new Response(
-        JSON.stringify({ error: "You have reached the chat limit for now. Please try again later." }),
-        { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ error: access.error, code: access.code }),
+        { status: access.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -175,6 +190,7 @@ serve(async (req) => {
     if (!response.ok) {
       const errorText = await response.text();
       console.error("AI gateway error:", response.status, errorText);
+      await access.refund();
 
       // Graceful fallback instead of returning a raw 500 error that breaks the client UI
       const fallbackReply = `## SmartFit AI Training System

@@ -30,3 +30,7 @@ verify_jwt = false
 # Instamojo cannot send a Supabase token; the function checks its signature instead.
 [functions.instamojo-webhook]
 verify_jwt = false
+
+# Checks the signed-in user itself, like the other functions.
+[functions.instamojo-checkout]
+verify_jwt = false

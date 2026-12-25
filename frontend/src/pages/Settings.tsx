@@ -297,7 +297,7 @@ export default function Settings() {
         isActive: false,
         badgeText: "Basic",
         badgeClass: "bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400",
-        expiryText: "Free Tier • Upgrade for AI vision tracking & custom nutrition",
+        expiryText: "Free Tier • Upgrade for the AI pose camera & higher AI limits",
         ctaText: "Upgrade to SmartFit Pro →",
       };
     }

@@ -4,13 +4,26 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { withinUserLimits } from "../_shared/rate-limit.ts";
+import { UPGRADE_REQUIRED, useFreeAllowance } from "../_shared/plan-limits.ts";
 
 const corsHeaders = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+// Set once a free use has been counted, so a failed request can give it back
+interface Usage {
+  refund?: () => Promise<void>;
+}
+
 serve(async (req) => {
+  const usage: Usage = {};
+  const response = await handleRequest(req, usage);
+  if (!response.ok) await usage.refund?.();
+  return response;
+});
+
+async function handleRequest(req: Request, usage: Usage): Promise<Response> {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
         return new Response(null, { headers: corsHeaders });
@@ -58,6 +71,15 @@ serve(async (req) => {
                 { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
             );
         }
+
+        const freeUse = await useFreeAllowance(limiter, "workoutPlan", user.id);
+        if (!freeUse.allowed) {
+            return new Response(
+                JSON.stringify({ error: freeUse.message, code: UPGRADE_REQUIRED }),
+                { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+        }
+        usage.refund = freeUse.refund;
 
         const { age, weight, height, bmi, goal, customPrompt } = await req.json();
 
@@ -209,7 +231,8 @@ Keep it practical, achievable, and motivating.`;
             const errorText = await response.text();
             console.error("Groq error:", response.status, errorText);
 
-            // Fallback workout plan if Groq is temporarily down
+            // A general plan while Groq is down. It is not personal, so it is not counted.
+            await usage.refund?.();
             const fallbackPlan = `## Personalized Periodized Training Program
 
 ### Phase 1: Foundation & Hypertrophy
@@ -262,4 +285,4 @@ Increase weight by 2.5% once all target repetitions are completed with clean pos
             { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
     }
-});
+}

@@ -36,6 +36,8 @@ import { toast } from "sonner";
 import * as poseDetection from "@tensorflow-models/pose-detection";
 import * as tf from "@tensorflow/tfjs";
 import { useGamification } from "@/hooks/useGamification";
+import { useSubscription } from "@/hooks/useSubscription";
+import { PoseCameraLock } from "@/components/PoseCameraLock";
 
 // ─── Types ─────────────────────────────────────────────
 type Exercise = "squat" | "pushup" | "bicepCurl" | "lunge" | "shoulderPress" | "tricepExtension" | "lateralRaise" | "romanianDeadlift" | "jumpingJack";
@@ -220,6 +222,7 @@ function calculateAngle(
 const WorkoutSession = () => {
     const navigate = useNavigate();
     const gamification = useGamification();
+    const { isProLocked } = useSubscription();
 
     // State
     const [selectedExercise, setSelectedExercise] = useState<Exercise>("squat");
@@ -842,6 +845,10 @@ const WorkoutSession = () => {
 
     // ─── Camera Start ───────────────────────────────────
     const startCamera = useCallback(async (desiredFacing?: "user" | "environment") => {
+        if (isProLocked) {
+            navigate("/upgrade");
+            return;
+        }
         setCameraError(null);
         const mode = typeof desiredFacing === "string" ? desiredFacing : facingMode;
 
@@ -938,7 +945,7 @@ const WorkoutSession = () => {
             setCameraError(msg);
             toast.error(msg);
         }
-    }, [facingMode, loadModel, detectPose]);
+    }, [facingMode, loadModel, detectPose, isProLocked, navigate]);
 
     const toggleCameraFacing = () => {
         const nextMode = facingMode === "user" ? "environment" : "user";
@@ -1197,7 +1204,9 @@ const WorkoutSession = () => {
                             {/* AI Vision Standby View when camera is off */}
                             {!isCameraOn && (
                                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-[#0e1310] via-[#090D0B] to-[#060807] overflow-hidden p-6 text-center select-none">
-                                    {isModelLoading ? (
+                                    {isProLocked ? (
+                                        <PoseCameraLock />
+                                    ) : isModelLoading ? (
                                         <div className="flex flex-col items-center gap-3">
                                             <div className="w-12 h-12 rounded-full border-3 border-[#00FF9C] border-t-transparent animate-spin" />
                                             <p className="text-xs text-muted-foreground font-semibold">Loading AI Pose Detection Engine...</p>

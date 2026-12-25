@@ -1,19 +1,40 @@
 // Pure helpers for the Instamojo webhook.
 
 export interface PlanGrant {
+  amount: number;
   days: number;
   billingCycle: "monthly" | "quarterly";
 }
 
 // Keep in step with PRO_PLANS in frontend/src/config/payments.ts.
-const PLAN_BY_AMOUNT: Record<string, PlanGrant> = {
-  "699.00": { days: 31, billingCycle: "monthly" },
-  "1279.00": { days: 90, billingCycle: "quarterly" },
+export const PAID_PLANS: Record<string, PlanGrant> = {
+  monthly_31: { amount: 699, days: 31, billingCycle: "monthly" },
+  quarterly_90: { amount: 1279, days: 90, billingCycle: "quarterly" },
 };
 
 // Returns null for any amount that is not a Pro plan price.
 export function planForAmount(amount: number): PlanGrant | null {
-  return PLAN_BY_AMOUNT[amount.toFixed(2)] ?? null;
+  return Object.values(PAID_PLANS).find((plan) => plan.amount.toFixed(2) === amount.toFixed(2)) ?? null;
+}
+
+// Calls Instamojo's API (version 1.1, which uses the API Key and Auth Token).
+// deno-lint-ignore no-explicit-any
+export async function instamojoApi(path: string, form?: Record<string, string>): Promise<any> {
+  const apiKey = Deno.env.get("INSTAMOJO_API_KEY");
+  const authToken = Deno.env.get("INSTAMOJO_AUTH_TOKEN");
+  if (!apiKey || !authToken) throw new Error("INSTAMOJO_API_KEY or INSTAMOJO_AUTH_TOKEN is not set");
+
+  const response = await fetch(`https://www.instamojo.com/api/1.1/${path}`, {
+    method: form ? "POST" : "GET",
+    headers: { "X-Api-Key": apiKey, "X-Auth-Token": authToken },
+    body: form ? new URLSearchParams(form) : undefined,
+    signal: AbortSignal.timeout(15000),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.success !== true) {
+    throw new Error(`Instamojo API ${path} failed (${response.status}): ${JSON.stringify(body?.message ?? null)}`);
+  }
+  return body;
 }
 
 // Instamojo signs every webhook: HMAC-SHA1, keyed with the account's private salt,

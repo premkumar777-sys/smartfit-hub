@@ -32,6 +32,9 @@ import { streamChat } from "@/lib/streamChat";
 import { toast } from "sonner";
 import { useGamification, XP_REWARDS } from "@/hooks/useGamification";
 import { useAuth } from "@/hooks/use-auth";
+import { useSubscription } from "@/hooks/useSubscription";
+import { PoseCameraLock } from "@/components/PoseCameraLock";
+import { showUpgradePrompt, UpgradeRequiredError } from "@/lib/functionError";
 import { supabase } from "@/integrations/supabase/client";
 import { motion, AnimatePresence } from "framer-motion";
 import * as poseDetection from "@tensorflow-models/pose-detection";
@@ -189,6 +192,7 @@ export default function AITrainer() {
     const [goal, setGoal] = useState<"loss" | "muscle" | "maintenance">("muscle");
 
     const gamification = useGamification();
+    const { isProLocked } = useSubscription();
 
     // ─── TensorFlow MoveNet Model Initialization ─────────
     const loadMoveNetModel = useCallback(async () => {
@@ -526,6 +530,10 @@ export default function AITrainer() {
 
     // ─── Camera Start ─────────────────────────────────────
     const startCamera = async () => {
+        if (isProLocked) {
+            navigate("/upgrade");
+            return;
+        }
         try {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 toast.error("Camera access is not supported by your browser.");
@@ -693,7 +701,10 @@ export default function AITrainer() {
                 console.error("Chat error:", err);
                 setIsLoading(false);
                 const errorMessage = err.message || "";
-                if (errorMessage.includes("token") || errorMessage.includes("401") || errorMessage.includes("Unauthorized")) {
+                if (err instanceof UpgradeRequiredError) {
+                    upsertAssistant(err.message);
+                    showUpgradePrompt(err.message, navigate);
+                } else if (errorMessage.includes("token") || errorMessage.includes("401") || errorMessage.includes("Unauthorized")) {
                     toast.error("Please sign in to continue using the AI Trainer.");
                     navigate("/auth", { state: { returnUrl: "/ai-trainer" } });
                 } else {
@@ -997,6 +1008,8 @@ export default function AITrainer() {
                                             </div>
                                         </div>
                                     </>
+                                ) : isProLocked ? (
+                                    <PoseCameraLock />
                                 ) : (
                                     <div className="text-center space-y-4 p-6">
                                         {isModelLoading ? (

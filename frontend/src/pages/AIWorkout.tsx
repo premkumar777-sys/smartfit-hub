@@ -9,6 +9,7 @@ import { Loader2, Dumbbell, ArrowLeft, Save, Zap, Calculator, Target, Building2 
 import { useNavigate, Link } from "react-router-dom";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { showUpgradePrompt, toFunctionError, UpgradeRequiredError } from "@/lib/functionError";
 import { useGamification, XP_REWARDS } from "@/hooks/useGamification";
 import { BMIResult } from "@/components/BMIResult";
 
@@ -84,19 +85,7 @@ const AIWorkout = () => {
 
       // Check for error in response
       if (error) {
-        let serverMessage = data?.error;
-        if (!serverMessage && 'context' in error && error.context) {
-          try {
-            const body = await (error.context as any).json();
-            serverMessage = body?.error || body?.details || body?.message;
-          } catch (_) {
-            try {
-              serverMessage = await (error.context as any).text();
-            } catch (_) {}
-          }
-        }
-        const errorMessage = serverMessage || data?.error || error.message || "Failed to generate workout";
-        throw new Error(errorMessage);
+        throw await toFunctionError(error, "Failed to generate workout");
       }
 
       // Also check if data contains an error field
@@ -120,7 +109,9 @@ const AIWorkout = () => {
                           errorMessage.toLowerCase().includes("user not found") ||
                           errorMessage.toLowerCase().includes("missing authorization");
 
-      if (isAuthError) {
+      if (err instanceof UpgradeRequiredError) {
+        showUpgradePrompt(err.message, navigate);
+      } else if (isAuthError) {
         toast.error("Please sign in or create an account to generate a personalized workout plan.");
         navigate("/auth", { state: { returnUrl: "/ai-workout" } });
       } else {

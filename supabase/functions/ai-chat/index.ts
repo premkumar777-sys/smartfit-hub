@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { withinUserLimits } from "../_shared/rate-limit.ts";
+import { UPGRADE_REQUIRED, useFreeAllowance } from "../_shared/plan-limits.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -90,6 +91,14 @@ serve(async (req) => {
             JSON.stringify({ error: "You have reached the chat limit for now. Please try again later." }),
             { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
+    }
+
+    const freeUse = await useFreeAllowance(limiter, "chat", user.id);
+    if (!freeUse.allowed) {
+      return new Response(
+        JSON.stringify({ error: freeUse.message, code: UPGRADE_REQUIRED }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
     const { message, conversationHistory } = await req.json();
@@ -191,6 +200,7 @@ serve(async (req) => {
     if (!response.ok) {
       const errorText = await response.text();
       console.error("AI gateway error:", response.status, errorText);
+      await freeUse.refund();
       // Graceful fallback: return helpful structured guidance instead of crashing the UI
       return createFallbackResponse(message);
     }

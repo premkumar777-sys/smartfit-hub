@@ -20,8 +20,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
-import { PRO_PLANS, openPaymentLink } from "@/config/payments";
+import { PRO_PLANS } from "@/config/payments";
+import { PRO_FEATURES } from "@/config/planFeatures";
 import { isAndroidNativeApp } from "@/lib/platform";
+import { toFunctionError } from "@/lib/functionError";
+
+const PAID_PLANS = PRO_PLANS.filter((plan) => plan.id !== "trial");
 
 export default function VerifyPayment() {
     const navigate = useNavigate();
@@ -33,7 +37,10 @@ export default function VerifyPayment() {
     
     const [selectedPlan, setSelectedPlan] = useState(initialPlan);
     const [isActivatingTrial, setIsActivatingTrial] = useState(false);
+    const [isOpeningCheckout, setIsOpeningCheckout] = useState(false);
     const [hasActiveSub, setHasActiveSub] = useState(false);
+    const [canStartTrial, setCanStartTrial] = useState(true);
+    const [isOnTrial, setIsOnTrial] = useState(false);
     const [checkingSub, setCheckingSub] = useState(true);
     const isAndroidApp = isAndroidNativeApp();
 
@@ -47,24 +54,27 @@ export default function VerifyPayment() {
         try {
             const { data, error } = await supabase
                 .from("subscriptions")
-                .select("*")
+                .select("plan_id, status, current_period_end")
                 .eq("user_id", user.id)
-                .eq("status", "active")
-                .order("current_period_end", { ascending: false })
-                .limit(1)
-                .maybeSingle();
+                .order("current_period_end", { ascending: false, nullsFirst: false });
 
-            if (error) {
-                console.error("Error checking existing subscription:", error);
-            }
+            if (error) throw error;
 
-            if (data && new Date(data.current_period_end) > new Date()) {
-                setHasActiveSub(true);
-                return true;
-            } else {
-                setHasActiveSub(false);
-                return false;
+            const current = data.find(
+                (sub) => sub.status === "active" && new Date(sub.current_period_end) > new Date()
+            );
+            const onTrial = current?.plan_id === "trial";
+            const paid = Boolean(current) && !onTrial;
+
+            // The trial is only for accounts that never had a plan. Trial users can still buy one.
+            const trialUsed = data.length > 0;
+            setCanStartTrial(!trialUsed);
+            setIsOnTrial(onTrial);
+            if (trialUsed) {
+                setSelectedPlan((plan) => (plan.id === "trial" ? PAID_PLANS[0] : plan));
             }
+            setHasActiveSub(paid);
+            return paid;
         } catch (err) {
             console.error("Subscription validation error:", err);
             return false;
@@ -97,39 +107,11 @@ export default function VerifyPayment() {
         setIsActivatingTrial(true);
 
         try {
-            // First attempt secure RPC function
-            const { data: rpcData, error: rpcError } = await supabase.rpc("activate_trial" as any);
+            const { error } = await supabase.rpc("activate_trial");
+            if (error) throw error;
 
-            if (!rpcError) {
-                toast.success("🎉 Your 7-Day Free Trial is now active!");
-                navigate("/dashboard");
-                return;
-            }
-
-            // Fallback for legacy environment if RPC not yet deployed
-            const trialEnd = new Date();
-            trialEnd.setDate(trialEnd.getDate() + 7);
-
-            const { error: insertError } = await supabase
-                .from("subscriptions")
-                .insert({
-                    user_id: user.id,
-                    plan_id: "trial",
-                    plan_name: "7-Day Trial",
-                    status: "active",
-                    billing_cycle: "trial",
-                    current_period_start: new Date().toISOString(),
-                    current_period_end: trialEnd.toISOString(),
-                    cancel_at_period_end: false
-                });
-
-            if (insertError) {
-                console.error("Trial activation error:", insertError || rpcError);
-                toast.error(`Activation failed: ${insertError.message || rpcError?.message}`);
-            } else {
-                toast.success("🎉 Your 7-Day Free Trial is now active!");
-                navigate("/dashboard");
-            }
+            toast.success("🎉 Your 7-Day Free Trial is now active!");
+            navigate("/dashboard");
         } catch (err: any) {
             console.error("Trial error:", err);
             toast.error(err.message || "An error occurred during trial activation.");
@@ -138,12 +120,26 @@ export default function VerifyPayment() {
         }
     };
 
+    const handleCheckout = async () => {
+        setIsOpeningCheckout(true);
+        try {
+            const { data, error } = await supabase.functions.invoke("instamojo-checkout", {
+                body: { action: "create", plan: selectedPlan.id },
+            });
+            if (error) throw await toFunctionError(error, "Checkout could not be opened. Please try again.");
+            window.location.href = data.url;
+        } catch (err: any) {
+            console.error("Checkout error:", err);
+            toast.error(err.message);
+            setIsOpeningCheckout(false);
+        }
+    };
+
     const handleUpgradeClick = () => {
         if (selectedPlan.id === "trial") {
             handleActivateTrial();
         } else {
-            toast.success(`Opening secure checkout for ${selectedPlan.name}...`);
-            openPaymentLink(selectedPlan.link);
+            void handleCheckout();
         }
     };
 
@@ -230,41 +226,21 @@ export default function VerifyPayment() {
                                     Unlock Your Full <br />Fitness Potential
                                 </h1>
                                 <p className="text-zinc-400 text-base leading-relaxed max-w-md">
-                                    Activate your plan to gain full access to computer vision workout tracking, personal AI coaching, B2B dashboards, and personalized meal planning.
+                                    {isOnTrial
+                                        ? "Your free trial is active. Choose a plan now and its days are added after your trial ends."
+                                        : "Go Pro for the AI pose camera and higher limits on every AI feature."}
                                 </p>
                             </div>
 
                             {/* Features list */}
                             <div className="space-y-4">
-                                {[
-                                    {
-                                        title: "Real-Time Camera Pose AI",
-                                        desc: "Instant posture correction and repetition counting via MediaPipe computer vision."
-                                    },
-                                    {
-                                        title: "24/7 AI Personal Trainer",
-                                        desc: "Conversational workout and form support powered by Gemini API."
-                                    },
-                                    {
-                                        title: "Interactive 3D Trainer",
-                                        desc: "Full workout visualizations even without active webcam permissions."
-                                    },
-                                    {
-                                        title: "Personalized Nutrition Planner",
-                                        desc: "Detailed custom meal, calorie, and macronutrient targets."
-                                    },
-                                    {
-                                        title: "Advanced B2B Admin Dashboards",
-                                        desc: "Enterprise client tracking, security check-in records, and analytics."
-                                    }
-                                ].map((item, index) => (
+                                {PRO_FEATURES.map((item, index) => (
                                     <div key={index} className="flex gap-3">
                                         <div className="mt-1 flex-shrink-0 w-5 h-5 rounded bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[#00FF9C]">
                                             <Check className="w-3.5 h-3.5" />
                                         </div>
                                         <div>
-                                            <h4 className="text-sm font-bold text-white">{item.title}</h4>
-                                            <p className="text-xs text-zinc-400 mt-0.5">{item.desc}</p>
+                                            <h4 className="text-sm font-bold text-white">{item}</h4>
                                         </div>
                                     </div>
                                 ))}
@@ -293,7 +269,7 @@ export default function VerifyPayment() {
 
                                 {/* Plan selector cards */}
                                 <div className="space-y-4">
-                                    {PRO_PLANS.map((plan) => {
+                                    {(canStartTrial ? PRO_PLANS : PAID_PLANS).map((plan) => {
                                         const isSelected = selectedPlan.id === plan.id;
                                         return (
                                             <div
@@ -353,6 +329,12 @@ export default function VerifyPayment() {
                                     </div>
                                 </div>
 
+                                {!isAndroidApp && selectedPlan.id !== "trial" && (
+                                    <p className="text-xs text-zinc-400 leading-relaxed">
+                                        Pro will be added to <span className="font-bold text-white break-all">{user?.email}</span>.
+                                    </p>
+                                )}
+
                                 {/* Checkout / Compliance Action Area */}
                                 {isAndroidApp && selectedPlan.id !== "trial" ? (
                                     <div className="space-y-3 pt-2">
@@ -380,6 +362,7 @@ export default function VerifyPayment() {
                                             {checkingSub ? "Verifying..." : "Check Active Access"}
                                         </Button>
 
+                                        {canStartTrial && (
                                         <Button
                                             type="button"
                                             onClick={() => {
@@ -391,11 +374,12 @@ export default function VerifyPayment() {
                                             <Play className="w-3.5 h-3.5 fill-current text-[#00FF9C]" />
                                             Switch to 7-Day Free Trial
                                         </Button>
+                                        )}
                                     </div>
                                 ) : (
                                     <Button
                                         onClick={handleUpgradeClick}
-                                        disabled={isActivatingTrial}
+                                        disabled={isActivatingTrial || isOpeningCheckout}
                                         className="w-full h-12 bg-[#00FF9C] hover:bg-[#00e08b] text-black font-black text-sm uppercase tracking-wider rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
                                     >
                                         {isActivatingTrial ? (
@@ -407,6 +391,11 @@ export default function VerifyPayment() {
                                             <>
                                                 <Play className="w-4 h-4 text-black fill-current" />
                                                 Start 7-Day Free Trial
+                                            </>
+                                        ) : isOpeningCheckout ? (
+                                            <>
+                                                <Loader2 className="w-4 h-4 animate-spin text-black" />
+                                                Opening Checkout...
                                             </>
                                         ) : (
                                             <>
