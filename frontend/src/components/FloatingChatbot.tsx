@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/use-auth";
 import { useGamification } from "@/hooks/useGamification";
 import { supabase } from "@/integrations/supabase/client";
@@ -30,6 +30,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { streamChat } from "@/lib/streamChat";
+import { showUpgradePrompt, UpgradeRequiredError } from "@/lib/functionError";
 
 type Message = {
   role: "user" | "assistant";
@@ -285,6 +286,7 @@ export const FloatingChatbot = () => {
   const [weeklyWorkouts, setWeeklyWorkouts] = useState(0);
   const [plan, setPlan] = useState<PersonalizedPlan>(() => getPersonalizedPlan());
   const location = useLocation();
+  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -419,7 +421,9 @@ export const FloatingChatbot = () => {
       onError: (error) => {
         console.warn("SmartFit chatbot streaming fallback triggered:", error);
         setIsLoading(false);
-        const fallbackText = generateSmartfitResponse(text, userContext);
+        const limitReached = error instanceof UpgradeRequiredError;
+        if (limitReached) showUpgradePrompt(error.message, navigate);
+        const fallbackText = limitReached ? error.message : generateSmartfitResponse(text, userContext);
         setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (last?.role === "assistant" && !last.content) {

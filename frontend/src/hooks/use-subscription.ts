@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '@/integrations/supabase/client'
 import { useAuth } from '@/hooks/use-auth'
 import { toast } from 'sonner'
@@ -20,122 +20,84 @@ export interface UserPlan {
 export interface SubscriptionData {
   plan: UserPlan | null
   hasPremiumAccess: boolean
+  /** True once we know this user may not use Pro features. False while the paywall is switched off. */
+  isProLocked: boolean
   isLoading: boolean
   error: string | null
   refetch: () => Promise<void>
 }
 
+const FREE_PLAN: UserPlan = {
+  plan_id: 'free',
+  plan_name: 'Free',
+  status: 'active',
+  billing_cycle: 'free',
+  current_period_end: null
+}
+
 export function useSubscription(): SubscriptionData {
   const [plan, setPlan] = useState<UserPlan | null>(null)
   const [hasPremiumAccess, setHasPremiumAccess] = useState(false)
+  const [isPaywallOn, setIsPaywallOn] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const { user } = useAuth()
+  const loadedFor = useRef<string | null | undefined>(undefined)
 
   const checkSubscription = useCallback(async () => {
-    if (!user) {
-      setPlan({
-        plan_id: 'free',
-        plan_name: 'Free',
-        status: 'active',
-        billing_cycle: 'free',
-        current_period_end: null
-      })
-      setHasPremiumAccess(false)
-      setIsLoading(false)
-      return
-    }
-
-    setIsLoading(true)
+    const userId = user?.id ?? null
+    // Refresh quietly once this user's plan is known, so locked screens do not flicker
+    if (loadedFor.current !== userId) setIsLoading(true)
     setError(null)
 
     try {
-      console.log('Checking subscription for ID:', user.id);
+      const { data: access, error: accessError } = await supabase.rpc('my_access')
+      if (accessError) throw accessError
 
-      // Check subscriptions table directly for payments
-      // We try to be resilient to different schema versions
-      const { data: subscription, error: subError } = await supabase
-        .from('subscriptions')
-        .select('*')
-        .eq('user_id', user.id)
-        .eq('status', 'active')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
+      let currentPlan: UserPlan = FREE_PLAN
+      if (userId) {
+        const { data: subscription, error: subError } = await supabase
+          .from('subscriptions')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('status', 'active')
+          .order('current_period_end', { ascending: false, nullsFirst: false })
+          .limit(1)
+          .maybeSingle()
+        if (subError) throw subError
 
-      if (subError) {
-        console.error('Error checking subscription:', subError)
-      }
-
-      console.log('Subscription data for user:', user.email, subscription);
-
-      if (subscription) {
-        // Check either current_period_end or expires_at
-        const expiryDate = subscription.current_period_end || subscription.expires_at;
-        const now = new Date();
-        const expiry = new Date(expiryDate);
-        const hasValidExpiry = expiryDate && expiry > now;
-
-        console.log('Expiry details:', { expiryDate, now, expiry, hasValidExpiry });
-
-        if (hasValidExpiry) {
-          setPlan({
+        const expiryDate = subscription?.current_period_end || subscription?.expires_at
+        if (subscription && expiryDate && new Date(expiryDate) > new Date()) {
+          currentPlan = {
             plan_id: subscription.plan_id || 'premium',
             plan_name: subscription.plan_name || 'Premium',
             status: 'active',
             billing_cycle: subscription.billing_cycle || 'monthly',
             current_period_end: expiryDate
-          })
-          setHasPremiumAccess(true)
-        } else {
-          setHasPremiumAccess(false)
+          }
+        } else if (access.pro) {
+          // Admins have Pro without a subscription
+          currentPlan = { ...FREE_PLAN, plan_id: 'premium', plan_name: 'Pro (Admin)' }
         }
-      } else {
-        setPlan({
-          plan_id: 'free',
-          plan_name: 'Free',
-          status: 'active',
-          billing_cycle: 'free',
-          current_period_end: null
-        })
-        setHasPremiumAccess(false)
       }
+
+      setPlan(currentPlan)
+      setHasPremiumAccess(access.pro === true)
+      setIsPaywallOn(access.paywall === true)
+      loadedFor.current = userId
     } catch (err) {
+      // Keep what we knew before. The server enforces the real limits.
       console.error('Error checking subscription:', err)
       setError(err instanceof Error ? err.message : 'Failed to check subscription')
-      // Default to free plan on error
-      setPlan({
-        plan_id: 'free',
-        plan_name: 'Free',
-        status: 'active',
-        billing_cycle: 'free',
-        current_period_end: null
-      })
-      setHasPremiumAccess(false)
-    } finally {
-      // FORCE UPGRADE FOR ADMINS (FAIL-SAFE)
-      const adminEmails = [
-        'eslavathpremkumar17@gmail.com',
-        '24r01a66t7@cmrithyderabad.edu.in'
-      ];
-
-
-      if (user?.email && adminEmails.map(e => e.toLowerCase()).includes(user.email.toLowerCase())) {
-        console.log('Admin account detected. Forcing Pro status.');
-        setHasPremiumAccess(true);
-        // Only override if plan is currently free or null
-        setPlan(prev => (!prev || prev.plan_id === 'free') ? {
-          plan_id: 'premium',
-          plan_name: 'Pro (Admin)',
-          status: 'active',
-          billing_cycle: 'monthly',
-          current_period_end: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-        } : prev);
+      if (loadedFor.current !== userId) {
+        setPlan(FREE_PLAN)
+        setHasPremiumAccess(false)
       }
+    } finally {
       setIsLoading(false)
     }
-  }, [user])
+  }, [user?.id])
 
   // Check subscription on mount and when user changes
   useEffect(() => {
@@ -172,6 +134,7 @@ export function useSubscription(): SubscriptionData {
   return {
     plan,
     hasPremiumAccess,
+    isProLocked: !isLoading && isPaywallOn && !hasPremiumAccess,
     isLoading,
     error,
     refetch: checkSubscription

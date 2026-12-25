@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { UpgradeRequiredError } from "@/lib/functionError";
 
 type StreamChatOptions = {
   functionName: string;
@@ -42,7 +43,7 @@ export async function streamChat({
         const data = await resp.json();
         console.error("StreamChat backend error payload:", data);
         const errorMessage = data.error || data.reply || `Error ${resp.status}`;
-        throw new Error(errorMessage);
+        throw data.code === "upgrade_required" ? new UpgradeRequiredError(errorMessage) : new Error(errorMessage);
       }
       throw new Error(`Error ${resp.status}`);
     }

@@ -3,31 +3,21 @@ import { Check, Shield, Clock, Trophy, Sparkles, Globe } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Container } from "@/components/Container";
-import { PRO_PLANS } from "@/config/payments";
+import { PaymentPlan, PRO_PLANS } from "@/config/payments";
+import { FREE_FEATURES, PRO_FEATURES } from "@/config/planFeatures";
 import { Badge } from "@/components/ui/badge";
 import { isAndroidNativeApp } from "@/lib/platform";
+
+const FREE_PLAN: PaymentPlan = { id: "free", name: "Free", price: "₹0", period: "always", link: "#" };
 
 export default function Pricing() {
     const navigate = useNavigate();
     const isAndroidApp = isAndroidNativeApp();
 
     const getPlanFeatures = (planId: string) => {
-        const baseFeatures = [
-            "AI Workout Generation",
-            "Real-time AI Pose Form Detection",
-            "Custom Nutrition & Macro Planner",
-            "Interactive 3D Workout Demos",
-            "Progress & Biometric Analytics",
-            "B2B Admin Dashboard access"
-        ];
-
-        if (planId === "trial") {
-            return [...baseFeatures, "7 Days Full Access", "No credit card required"];
-        }
-        if (planId === "monthly_31") {
-            return [...baseFeatures, "31 Days Full Access", "Save 22% vs base rate"];
-        }
-        return [...baseFeatures, "90 Days Full Access", "39% discount applied"];
+        if (planId === "free") return FREE_FEATURES;
+        if (planId === "trial") return [...PRO_FEATURES, "No payment needed"];
+        return PRO_FEATURES;
     };
 
     return (
@@ -48,7 +38,7 @@ export default function Pricing() {
                             Simple, <span className="text-[#00FF9C]">Transparent</span> Pricing
                         </h1>
                         <p className="text-base md:text-lg text-zinc-400 max-w-xl mx-auto">
-                            Choose the plan that matches your training goals. Get premium access to computer vision workout tracking, AI coaching, and custom nutrition guides.
+                            Choose the plan that matches your training goals. Start free, and go Pro for the AI pose camera and higher AI limits.
                         </p>
 
                         {isAndroidApp && (
@@ -61,8 +51,8 @@ export default function Pricing() {
                 </div>
 
                 {/* Cards Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-20">
-                    {PRO_PLANS.map((plan, index) => {
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-20">
+                    {[FREE_PLAN, ...PRO_PLANS].map((plan, index) => {
                         const features = getPlanFeatures(plan.id);
                         const isTrial = plan.id === "trial";
                         const isMonthly = plan.id === "monthly_31";
@@ -116,14 +106,14 @@ export default function Pricing() {
 
                                 <div className="mt-8">
                                     <Button
-                                        onClick={() => navigate(`/upgrade?plan=${plan.id}`)}
+                                        onClick={() => navigate(plan.id === "free" ? "/dashboard" : `/upgrade?plan=${plan.id}`)}
                                         className={`w-full h-11 font-bold text-xs uppercase tracking-wider rounded-lg transition-colors cursor-pointer ${
                                             isMonthly 
                                                 ? "bg-[#00FF9C] text-black hover:bg-[#00e08b]" 
                                                 : "border border-zinc-800 bg-transparent text-white hover:bg-zinc-900"
                                         }`}
                                     >
-                                        {isTrial ? "Start Free Trial" : (isAndroidApp ? "View Plan Details" : "Choose Plan")}
+                                        {plan.id === "free" ? "Start Free" : isTrial ? "Start Free Trial" : (isAndroidApp ? "View Plan Details" : "Choose Plan")}
                                     </Button>
                                 </div>
                             </motion.div>
