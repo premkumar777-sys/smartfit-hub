@@ -20,9 +20,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
-import { PRO_PLANS, openPaymentLink } from "@/config/payments";
+import { PRO_PLANS } from "@/config/payments";
 import { PRO_FEATURES } from "@/config/planFeatures";
 import { isAndroidNativeApp } from "@/lib/platform";
+import { toFunctionError } from "@/lib/functionError";
 
 const PAID_PLANS = PRO_PLANS.filter((plan) => plan.id !== "trial");
 
@@ -36,6 +37,7 @@ export default function VerifyPayment() {
     
     const [selectedPlan, setSelectedPlan] = useState(initialPlan);
     const [isActivatingTrial, setIsActivatingTrial] = useState(false);
+    const [isOpeningCheckout, setIsOpeningCheckout] = useState(false);
     const [hasActiveSub, setHasActiveSub] = useState(false);
     const [canStartTrial, setCanStartTrial] = useState(true);
     const [isOnTrial, setIsOnTrial] = useState(false);
@@ -118,12 +120,26 @@ export default function VerifyPayment() {
         }
     };
 
+    const handleCheckout = async () => {
+        setIsOpeningCheckout(true);
+        try {
+            const { data, error } = await supabase.functions.invoke("instamojo-checkout", {
+                body: { action: "create", plan: selectedPlan.id },
+            });
+            if (error) throw await toFunctionError(error, "Checkout could not be opened. Please try again.");
+            window.location.href = data.url;
+        } catch (err: any) {
+            console.error("Checkout error:", err);
+            toast.error(err.message);
+            setIsOpeningCheckout(false);
+        }
+    };
+
     const handleUpgradeClick = () => {
         if (selectedPlan.id === "trial") {
             handleActivateTrial();
         } else {
-            toast.success(`Opening secure checkout for ${selectedPlan.name}...`);
-            openPaymentLink(selectedPlan.link);
+            void handleCheckout();
         }
     };
 
@@ -314,8 +330,8 @@ export default function VerifyPayment() {
                                 </div>
 
                                 {!isAndroidApp && selectedPlan.id !== "trial" && (
-                                    <p className="text-xs text-amber-300/90 leading-relaxed">
-                                        Use <span className="font-bold text-white break-all">{user?.email}</span> as your email at checkout. Pro is added to the account with that email.
+                                    <p className="text-xs text-zinc-400 leading-relaxed">
+                                        Pro will be added to <span className="font-bold text-white break-all">{user?.email}</span>.
                                     </p>
                                 )}
 
@@ -363,7 +379,7 @@ export default function VerifyPayment() {
                                 ) : (
                                     <Button
                                         onClick={handleUpgradeClick}
-                                        disabled={isActivatingTrial}
+                                        disabled={isActivatingTrial || isOpeningCheckout}
                                         className="w-full h-12 bg-[#00FF9C] hover:bg-[#00e08b] text-black font-black text-sm uppercase tracking-wider rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
                                     >
                                         {isActivatingTrial ? (
@@ -375,6 +391,11 @@ export default function VerifyPayment() {
                                             <>
                                                 <Play className="w-4 h-4 text-black fill-current" />
                                                 Start 7-Day Free Trial
+                                            </>
+                                        ) : isOpeningCheckout ? (
+                                            <>
+                                                <Loader2 className="w-4 h-4 animate-spin text-black" />
+                                                Opening Checkout...
                                             </>
                                         ) : (
                                             <>

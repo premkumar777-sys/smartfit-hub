@@ -3,13 +3,9 @@
 // the subscription, and sends the billing emails.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import {
-    sendEmail,
-    subscriptionConfirmationTemplate,
-    paymentSuccessTemplate,
-    paymentFailedTemplate
-} from '../_shared/email.ts';
-import { isValidInstamojoMac, planForAmount } from '../_shared/instamojo.ts';
+import { sendEmail, paymentFailedTemplate } from '../_shared/email.ts';
+import { isValidInstamojoMac } from '../_shared/instamojo.ts';
+import { recordPayment } from '../_shared/record-payment.ts';
 
 function respond(body: Record<string, unknown>, status = 200) {
     return new Response(JSON.stringify(body), {
@@ -76,62 +72,20 @@ Deno.serve(async (req) => {
             Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
         );
 
-        // One database transaction: record the payment and grant access, or neither.
-        const plan = planForAmount(amount);
-        const { data: result, error } = await supabase.rpc('process_instamojo_payment', {
-            p_payment_id: paymentId,
-            p_buyer_email: buyerEmail,
-            p_amount: amount,
-            p_purpose: purpose,
-            p_duration_days: plan?.days ?? null,
-            p_billing_cycle: plan?.billingCycle ?? null
+        const result = await recordPayment(supabase, {
+            paymentId,
+            paymentRequestId: fields.payment_request_id || null,
+            buyerEmail,
+            amount,
+            purpose
         });
-        if (error) throw error;
 
         if (result.status === 'duplicate') {
             return respond({ success: true, message: 'Payment already processed' });
         }
-
         if (result.status !== 'activated') {
-            // Kept in instamojo_payments for someone to resolve by hand.
-            console.error('Payment needs manual review:', { paymentId, reason: result.status });
             return respond({ success: true, message: 'Payment recorded for manual review' });
         }
-
-        // The payment is committed, so nothing below may fail the webhook.
-        try {
-            const { error: paymentError } = await supabase.from('payments').insert({
-                user_id: result.user_id,
-                subscription_id: result.subscription_id,
-                stripe_payment_intent_id: paymentId,
-                amount: Math.round(amount * 100), // in paise
-                currency: 'inr',
-                status: 'succeeded',
-                description: purpose || 'Instamojo Plan Subscription Payment'
-            });
-            if (paymentError) console.error('Error inserting payment log:', paymentError);
-
-            const formattedAmount = `₹${amount.toFixed(2)}`;
-            const renewalDate = new Date(result.current_period_end)
-                .toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST';
-            const invoiceUrl = `${siteUrl}/app/profile`;
-
-            await sendEmail({
-                to: buyerEmail,
-                subject: '🎉 Subscription Confirmed! Welcome to SmartFit AI Premium',
-                html: subscriptionConfirmationTemplate('Premium', formattedAmount, paymentId, renewalDate, invoiceUrl),
-                type: 'subscription_confirmation'
-            });
-            await sendEmail({
-                to: buyerEmail,
-                subject: '✔️ Payment Successful Receipt - SmartFit AI',
-                html: paymentSuccessTemplate(formattedAmount, 'Premium', paymentId, invoiceUrl),
-                type: 'payment_success'
-            });
-        } catch (followUpErr) {
-            console.error('Payment processed, but follow-up failed:', followUpErr);
-        }
-
         return respond({ success: true, message: 'Subscription activated' });
     } catch (error: unknown) {
         // A 500 lets Instamojo retry; the payment was not recorded.
