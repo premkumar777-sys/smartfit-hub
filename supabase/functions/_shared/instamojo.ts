@@ -12,6 +12,10 @@ export const PAID_PLANS: Record<string, PlanGrant> = {
   quarterly_90: { amount: 1279, days: 90, billingCycle: "quarterly" },
 };
 
+// A cheap, real payment for checking that everything works. Admins only.
+export const ADMIN_TEST_PLAN_ID = "admin_test";
+export const ADMIN_TEST_PLAN: PlanGrant = { amount: 10, days: 1, billingCycle: "monthly" };
+
 // Returns null for any amount that is not a Pro plan price.
 export function planForAmount(amount: number): PlanGrant | null {
   return Object.values(PAID_PLANS).find((plan) => plan.amount.toFixed(2) === amount.toFixed(2)) ?? null;

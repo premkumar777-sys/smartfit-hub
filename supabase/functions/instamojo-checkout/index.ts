@@ -1,7 +1,7 @@
 // Starts an Instamojo checkout for the signed-in user, and confirms it when they return.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
-import { instamojoApi, PAID_PLANS } from "../_shared/instamojo.ts";
+import { ADMIN_TEST_PLAN, ADMIN_TEST_PLAN_ID, instamojoApi, PAID_PLANS, type PlanGrant } from "../_shared/instamojo.ts";
 import { HOUR, withinLimit } from "../_shared/rate-limit.ts";
 import { recordPayment } from "../_shared/record-payment.ts";
 
@@ -19,6 +19,26 @@ function respond(body: Record<string, unknown>, status = 200): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+// The plan with its price right now, or null if this user cannot buy it.
+// deno-lint-ignore no-explicit-any
+async function findPlan(supabase: any, planId: unknown, token: string): Promise<PlanGrant | null> {
+  if (planId === ADMIN_TEST_PLAN_ID) {
+    // is_admin() reads the caller's own identity, so ask with their token
+    const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+      auth: { persistSession: false },
+    });
+    const { data: isAdmin, error } = await caller.rpc("is_admin");
+    return !error && isAdmin === true ? ADMIN_TEST_PLAN : null;
+  }
+  if (typeof planId !== "string" || !Object.hasOwn(PAID_PLANS, planId)) return null;
+
+  const { data: offers, error } = await supabase.rpc("current_offers");
+  if (error) throw error;
+  const offer = offers.find((o: { plan_id: string }) => o.plan_id === planId);
+  return { ...PAID_PLANS[planId], ...(offer && { amount: offer.price }) };
 }
 
 Deno.serve(async (req) => {
@@ -39,8 +59,12 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
 
     if (body.action === "create") {
-      const plan = Object.hasOwn(PAID_PLANS, body.plan) ? PAID_PLANS[body.plan] : null;
+      const plan = await findPlan(supabase, body.plan, token);
       if (!plan) return respond({ error: "Unknown plan." }, 400);
+      // An offer may have ended since the page was opened. Never charge more than was shown.
+      if (plan.amount > Number(body.shownPrice ?? Infinity)) {
+        return respond({ error: "The price of this plan has changed. Please refresh the page." }, 409);
+      }
       if (!(await withinLimit(supabase, `checkout:${user.id}`, 10, HOUR))) {
         return respond({ error: "Too many checkouts started. Please try again in an hour." }, 429);
       }
@@ -48,7 +72,7 @@ Deno.serve(async (req) => {
       const origin = req.headers.get("Origin") || "";
       const site = SITE_ORIGINS.includes(origin) ? origin : SITE_ORIGINS[0];
       const { payment_request: request } = await instamojoApi("payment-requests/", {
-        purpose: `SmartFit Pro ${plan.days} days`,
+        purpose: `SmartFit Pro ${plan.days} ${plan.days === 1 ? "day" : "days"}`,
         amount: plan.amount.toFixed(2),
         email: user.email,
         redirect_url: `${site}/payment-success`,

@@ -7,12 +7,14 @@ import { PaymentPlan, PRO_PLANS } from "@/config/payments";
 import { FREE_FEATURES, PRO_FEATURES } from "@/config/planFeatures";
 import { Badge } from "@/components/ui/badge";
 import { isAndroidNativeApp } from "@/lib/platform";
+import { usePlanOffers } from "@/hooks/usePlanOffers";
 
 const FREE_PLAN: PaymentPlan = { id: "free", name: "Free", price: "₹0", period: "always", link: "#" };
 
 export default function Pricing() {
     const navigate = useNavigate();
     const isAndroidApp = isAndroidNativeApp();
+    const { withOffer } = usePlanOffers();
 
     const getPlanFeatures = (planId: string) => {
         if (planId === "free") return FREE_FEATURES;
@@ -52,7 +54,7 @@ export default function Pricing() {
 
                 {/* Cards Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-20">
-                    {[FREE_PLAN, ...PRO_PLANS].map((plan, index) => {
+                    {[FREE_PLAN, ...PRO_PLANS].map(withOffer).map((plan, index) => {
                         const features = getPlanFeatures(plan.id);
                         const isTrial = plan.id === "trial";
                         const isMonthly = plan.id === "monthly_31";
@@ -87,6 +89,9 @@ export default function Pricing() {
                                             )}
                                             <span className="text-xs text-zinc-400">/ {plan.period}</span>
                                         </div>
+                                        {plan.offerEnds && (
+                                            <p className="text-xs font-semibold text-[#00FF9C]">{plan.offerEnds}</p>
+                                        )}
                                     </div>
 
                                     <div className="h-px bg-zinc-800" />
