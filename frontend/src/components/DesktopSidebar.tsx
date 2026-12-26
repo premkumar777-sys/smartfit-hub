@@ -29,7 +29,11 @@ export function DesktopSidebar({ avatarUrl, userName }: DesktopSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { level, xp, currentStreak: streakDays } = useGamification();
+  const gamification = useGamification();
+  const { isLoaded } = gamification;
+  const level = isLoaded ? gamification.level : "–";
+  const xp = isLoaded ? gamification.xp : "–";
+  const streakDays = isLoaded ? gamification.currentStreak : "–";
 
   const handleLogout = async () => {
     try {
@@ -214,14 +218,14 @@ export function DesktopSidebar({ avatarUrl, userName }: DesktopSidebarProps) {
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#1F7A5A] dark:text-[#4CC38A] flex items-center gap-1.5">
               <Flame className="w-4 h-4 fill-current" />
-              Active Streak
+              Daily streak
             </span>
             <span className="text-xs font-black text-neutral-800 dark:text-neutral-100">
               {streakDays} {streakDays === 1 ? "day" : "days"}
             </span>
           </div>
           <p className="text-[11px] text-neutral-600 dark:text-neutral-400 leading-snug">
-            Log today's workout to keep your streak alive!
+            Open SmartFit every day to keep it going!
           </p>
         </div>
       </div>

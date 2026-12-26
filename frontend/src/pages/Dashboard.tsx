@@ -24,6 +24,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { localDateKey } from "@/lib/date";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { useGamification } from "@/hooks/useGamification";
@@ -44,7 +45,7 @@ export default function Dashboard() {
 
   // Water tracking state (persisted locally)
   const [waterGlasses, setWaterGlasses] = useState<number>(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDateKey();
     const stored = localStorage.getItem(`smartfit_water_${today}`);
     return stored ? parseInt(stored, 10) : 0;
   });
@@ -136,7 +137,7 @@ export default function Dashboard() {
   const handleAddWater = () => {
     const next = Math.min(waterGlasses + 1, 12);
     setWaterGlasses(next);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDateKey();
     localStorage.setItem(`smartfit_water_${today}`, next.toString());
     toast.success(`Logged 1 glass of water (${next}/8) 💧`);
   };
@@ -152,10 +153,13 @@ export default function Dashboard() {
   };
 
   // Level & XP
-  const level = gamification.level;
-  const xp = gamification.xp;
+  // Until progress has loaded, show a dash and never a wrong number
+  const { isLoaded } = gamification;
+  const level = isLoaded ? gamification.level : "–";
+  const xp = isLoaded ? gamification.xp : "–";
   const nextLevelXp = gamification.nextLevelXp;
-  const streakDays = gamification.currentStreak;
+  const streakDays = isLoaded ? gamification.currentStreak : "–";
+  const workoutDays = Math.min(gamification.workoutDaysThisWeek, plan.trainingDays.length);
 
   if (authLoading || loading) {
     return (
@@ -311,13 +315,16 @@ export default function Dashboard() {
 
         <div className="mt-2.5">
           <p className="font-bold text-xl text-neutral-900 dark:text-neutral-100">
-            0/{plan.trainingDays.length}
+            {isLoaded ? workoutDays : "–"}/{plan.trainingDays.length}
           </p>
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
             {plan.trainingDays.length} sessions scheduled
           </p>
           <div className="h-1.5 w-full bg-neutral-100 dark:bg-neutral-800 rounded-full overflow-hidden mt-2">
-            <div className="h-full bg-[#1F7A5A] dark:bg-[#4CC38A] rounded-full w-[8%]" />
+            <div
+              className="h-full bg-[#1F7A5A] dark:bg-[#4CC38A] rounded-full transition-all"
+              style={{ width: `${(workoutDays / Math.max(plan.trainingDays.length, 1)) * 100}%` }}
+            />
           </div>
         </div>
       </div>
@@ -326,7 +333,7 @@ export default function Dashboard() {
       <div className="bg-white dark:bg-[#181D1A] rounded-2xl p-4 shadow-xs border border-emerald-950/5 dark:border-neutral-800 flex flex-col justify-between">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
-            Streak
+            Daily streak
           </span>
           <Flame className="w-4 h-4 text-neutral-600 dark:text-neutral-300" />
         </div>
@@ -336,7 +343,7 @@ export default function Dashboard() {
             {streakDays} {streakDays === 1 ? "day" : "days"}
           </p>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-            Day 1 of transformation
+            {isLoaded ? `Best: ${gamification.longestStreak} days` : "Open SmartFit every day"}
           </p>
         </div>
       </div>
