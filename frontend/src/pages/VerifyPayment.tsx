@@ -20,7 +20,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
-import { PRO_PLANS } from "@/config/payments";
+import { ADMIN_TEST_PLAN, PRO_PLANS } from "@/config/payments";
+import { usePlanOffers } from "@/hooks/usePlanOffers";
+import { checkIsAdmin } from "@/lib/admin";
 import { PRO_FEATURES } from "@/config/planFeatures";
 import { isAndroidNativeApp } from "@/lib/platform";
 import { toFunctionError } from "@/lib/functionError";
@@ -35,7 +37,10 @@ export default function VerifyPayment() {
     const planParam = searchParams.get("plan");
     const initialPlan = PRO_PLANS.find(p => p.id === planParam) || PRO_PLANS[0];
     
-    const [selectedPlan, setSelectedPlan] = useState(initialPlan);
+    const { withOffer } = usePlanOffers();
+    const [chosenPlan, setSelectedPlan] = useState(initialPlan);
+    const selectedPlan = withOffer(chosenPlan);
+    const [isAdmin, setIsAdmin] = useState(false);
     const [isActivatingTrial, setIsActivatingTrial] = useState(false);
     const [isOpeningCheckout, setIsOpeningCheckout] = useState(false);
     const [hasActiveSub, setHasActiveSub] = useState(false);
@@ -85,6 +90,7 @@ export default function VerifyPayment() {
 
     useEffect(() => {
         checkExistingSubscription();
+        if (user) checkIsAdmin().then(setIsAdmin);
     }, [user]);
 
     const handleRecheckAccess = async () => {
@@ -124,7 +130,11 @@ export default function VerifyPayment() {
         setIsOpeningCheckout(true);
         try {
             const { data, error } = await supabase.functions.invoke("instamojo-checkout", {
-                body: { action: "create", plan: selectedPlan.id },
+                body: {
+                    action: "create",
+                    plan: selectedPlan.id,
+                    shownPrice: Number(selectedPlan.price.replace(/\D/g, "")),
+                },
             });
             if (error) throw await toFunctionError(error, "Checkout could not be opened. Please try again.");
             window.location.href = data.url;
@@ -269,7 +279,7 @@ export default function VerifyPayment() {
 
                                 {/* Plan selector cards */}
                                 <div className="space-y-4">
-                                    {(canStartTrial ? PRO_PLANS : PAID_PLANS).map((plan) => {
+                                    {[...(canStartTrial ? PRO_PLANS : PAID_PLANS), ...(isAdmin ? [ADMIN_TEST_PLAN] : [])].map(withOffer).map((plan) => {
                                         const isSelected = selectedPlan.id === plan.id;
                                         return (
                                             <div
@@ -297,6 +307,9 @@ export default function VerifyPayment() {
                                                             )}
                                                         </div>
                                                         <span className="text-xs text-zinc-400">{plan.period}</span>
+                                                        {plan.offerEnds && (
+                                                            <span className="block text-xs font-semibold text-[#00FF9C]">{plan.offerEnds}</span>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <div className="text-right flex flex-col items-end">
@@ -319,7 +332,7 @@ export default function VerifyPayment() {
                                     <div className="flex justify-between text-xs text-zinc-400">
                                         <span>Duration</span>
                                         <span className="text-white font-semibold">
-                                            {selectedPlan.id === "trial" ? "7 Days" : selectedPlan.id === "monthly_31" ? "31 Days" : "90 Days"}
+                                            {selectedPlan.period}
                                         </span>
                                     </div>
                                     <div className="h-px bg-zinc-800 my-1" />

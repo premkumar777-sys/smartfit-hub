@@ -17,6 +17,7 @@ export interface PaymentPlan {
     period: string;
     link: string;
     badge?: string;
+    offerEnds?: string;
 }
 
 // ===========================================
@@ -51,6 +52,17 @@ export const PRO_PLANS: PaymentPlan[] = [
         badge: "39% Off"
     }
 ];
+
+// A real ₹10 payment to check that everything works. Only admins see it, and the
+// server refuses it for everyone else.
+export const ADMIN_TEST_PLAN: PaymentPlan = {
+    id: "admin_test",
+    name: "Payment Test",
+    price: "₹10",
+    period: "1 day",
+    link: "#",
+    badge: "Admins only"
+};
 
 // ===========================================
 // BUSINESS PLANS (For gym owners/trainers)
