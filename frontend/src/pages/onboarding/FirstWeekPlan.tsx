@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
-import { updateOnboardingDraft, getPersonalizedPlan, PersonalizedPlan, syncOnboardingToProfile } from "@/lib/onboarding";
+import { updateOnboardingDraft, getPersonalizedPlan, PersonalizedPlan, saveSetupToAccount } from "@/lib/onboarding";
 import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
 import { OnboardingProgressBar } from "@/components/onboarding/OnboardingProgressBar";
 
 export default function FirstWeekPlan() {
@@ -77,12 +78,14 @@ export default function FirstWeekPlan() {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.user) {
-        await syncOnboardingToProfile(session.user.id);
+        await saveSetupToAccount(session.user.id, { replace: true });
         navigate("/app/today");
         return;
       }
     } catch (err) {
-      console.warn("Could not check active session on save plan:", err);
+      console.error("Could not save the setup:", err);
+      toast.error("Your plan could not be saved. Your answers are kept on this device, so please try again.");
+      return;
     }
     localStorage.setItem("smartfit_guest_plan_active", "true");
     navigate("/auth?from=onboarding", { state: { returnUrl: "/app/today" } });

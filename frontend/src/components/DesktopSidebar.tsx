@@ -44,8 +44,8 @@ export function DesktopSidebar({ avatarUrl, userName }: DesktopSidebarProps) {
     }
   };
 
-  const displayName = userName || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Prem";
-  const userAvatar = avatarUrl || user?.user_metadata?.avatar_url || "/prem-avatar.jpg";
+  const displayName = userName || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Athlete";
+  const userAvatar = avatarUrl || user?.user_metadata?.avatar_url || "/default-avatar.svg";
 
   const navItems = [
     {

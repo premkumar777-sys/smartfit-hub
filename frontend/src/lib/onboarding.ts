@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { savePreferences } from "@/lib/preferences";
 
 export interface OnboardingDraft {
   gender?: "male" | "female" | "other" | null;
@@ -86,22 +87,11 @@ export function getOnboardingDraft(): OnboardingDraft {
 }
 
 /**
- * Check if the user has actively filled an onboarding draft in this browser
+ * Whether the setup was finished on this device and not yet saved to an account.
+ * An unfinished draft contains example values, so it must never be saved.
  */
-export function hasLocalOnboardingDraft(): boolean {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return false;
-    const parsed = JSON.parse(raw);
-    return Boolean(
-      parsed.gender ||
-      (Array.isArray(parsed.goals) && parsed.goals.length > 0) ||
-      parsed.metrics?.weight ||
-      parsed.planId
-    );
-  } catch {
-    return false;
-  }
+export function hasFinishedDraft(): boolean {
+  return localStorage.getItem(STORAGE_KEY) !== null && Boolean(getOnboardingDraft().planId);
 }
 
 /**
@@ -368,6 +358,17 @@ export function calculatePersonalizedPlan(draft?: OnboardingDraft): Personalized
   };
 }
 
+// The setup saves goal ids. The Profile page saves sentences such as "Lose fat & get lean".
+function toGoalId(goal: string): string {
+  const text = goal.trim().toLowerCase();
+  if (GOAL_METADATA[text]) return text;
+  if (/fat|lean|lose/.test(text)) return "fat_loss";
+  if (/endurance|stamina|cardio/.test(text)) return "stamina";
+  if (/maintain|habit|consisten/.test(text)) return "habit";
+  if (/tone|mobility|agility/.test(text)) return "tone";
+  return "strength";
+}
+
 /**
  * Get or compute personalized plan, caching in localStorage
  */
@@ -376,8 +377,8 @@ export function getPersonalizedPlan(profileData?: any): PersonalizedPlan {
   if (profileData?.preferences) {
     const prefs = profileData.preferences;
     const synthesizedDraft: OnboardingDraft = {
-      gender: profileData.gender || prefs.gender || "male",
-      goals: profileData.fitness_goal ? profileData.fitness_goal.split(",").map((s: string) => s.trim().toLowerCase()) : ["strength"],
+      gender: profileData.gender || profileData.biological_sex || prefs.gender || "male",
+      goals: profileData.fitness_goal ? profileData.fitness_goal.split(",").map(toGoalId) : ["strength"],
       trainingDays: prefs.trainingDays || ["mon", "wed", "fri"],
       reminder: prefs.reminder || { enabled: true, time: "18:30" },
       metrics: {
@@ -387,7 +388,17 @@ export function getPersonalizedPlan(profileData?: any): PersonalizedPlan {
         units: prefs.units || "metric",
       },
     };
-    return calculatePersonalizedPlan(synthesizedDraft);
+    const plan = calculatePersonalizedPlan(synthesizedDraft);
+    // Show the targets saved on the account, the same ones the Nutrition page uses
+    return {
+      ...plan,
+      dailyCalories: profileData.daily_calories_target ?? plan.dailyCalories,
+      macros: {
+        protein: profileData.protein_target ?? plan.macros.protein,
+        carbs: profileData.carbs_target ?? plan.macros.carbs,
+        fats: profileData.fats_target ?? plan.macros.fats,
+      },
+    };
   }
 
   // Otherwise check localStorage cache
@@ -409,136 +420,117 @@ export function getPersonalizedPlan(profileData?: any): PersonalizedPlan {
   return plan;
 }
 
+const isBlank = (value: unknown) => value === null || value === undefined || value === "";
+
 /**
- * Synchronize onboarding draft data to Supabase `profiles` table
+ * Save the finished setup to the account, then remove it from this device so the next
+ * person who signs in here does not get it.
+ *
+ * With `replace`, the answers replace what the account had: the user just gave them while
+ * signed in. Without it, only empty fields are filled, so signing in on a phone where
+ * someone did the setup never changes a person's own details.
+ *
+ * Throws when it could not be saved. The answers then stay on the device.
  */
-export async function syncOnboardingToProfile(userId: string): Promise<boolean> {
-  try {
-    if (!hasLocalOnboardingDraft()) {
-      return false;
-    }
+export async function saveSetupToAccount(userId: string, { replace }: { replace: boolean }): Promise<void> {
+  if (!hasFinishedDraft()) return;
+  const draft = getOnboardingDraft();
 
-    const draft = getOnboardingDraft();
-    if (!draft || (!draft.goals.length && draft.metrics.age === null)) {
-      return false;
-    }
+  const { data: existing, error: readError } = await supabase
+    .from("profiles")
+    .select("fitness_goal, age, height, weight, biological_sex, preferences, daily_calories_target")
+    .eq("id", userId)
+    .single();
+  if (readError) throw readError;
 
-    const plan = calculatePersonalizedPlan(draft);
-    const goalString = draft.goals.length > 0 ? draft.goals.join(", ") : null;
+  const answers: Record<string, unknown> = {
+    fitness_goal: draft.goals.join(", "),
+    age: draft.metrics.age === null ? null : Math.round(draft.metrics.age),
+    height: draft.metrics.height,
+    weight: draft.metrics.weight,
+    biological_sex: draft.gender,
+  };
+  const updates = Object.fromEntries(
+    Object.entries(answers).filter(
+      ([field, value]) => !isBlank(value) && (replace || isBlank((existing as Record<string, unknown>)[field]))
+    )
+  );
 
-    // Fetch existing preferences if any
-    const { data: existingProfile } = await supabase
-      .from("profiles")
-      .select("preferences")
-      .eq("id", userId)
-      .maybeSingle();
+  const alreadySetUp = existing.preferences?.onboardingCompleted === true;
+  // 2000 is what every new account starts with. Any other number was chosen by the user.
+  const hasOwnTarget = ![null, 2000].includes(existing.daily_calories_target);
+  if (replace || (!alreadySetUp && !hasOwnTarget)) {
+    const plan = getPersonalizedPlan({
+      ...existing,
+      ...updates,
+      daily_calories_target: undefined,
+      preferences: { trainingDays: draft.trainingDays },
+    });
+    Object.assign(updates, {
+      daily_calories_target: plan.dailyCalories,
+      protein_target: plan.macros.protein,
+      carbs_target: plan.macros.carbs,
+      fats_target: plan.macros.fats,
+    });
+  }
 
-    const existingPreferences = (existingProfile?.preferences as Record<string, any>) || {};
-
-    const updatedPreferences = {
-      ...existingPreferences,
+  if (Object.keys(updates).length > 0) {
+    const { data: saved, error } = await supabase.from("profiles").update(updates).eq("id", userId).select("id");
+    if (error) throw error;
+    if (!saved.length) throw new Error("Your profile could not be found.");
+  }
+  if (replace || !alreadySetUp) {
+    await savePreferences({
       trainingDays: draft.trainingDays,
       reminder: draft.reminder,
       units: draft.metrics.units,
       onboardingCompleted: true,
       onboardingCompletedAt: new Date().toISOString(),
-      calculatedPlan: plan,
-    };
-
-    const updates: Record<string, any> = {
-      id: userId,
-      preferences: updatedPreferences,
-      daily_calories_target: plan.dailyCalories,
-      updated_at: new Date().toISOString(),
-    };
-
-    if (draft.gender) {
-      updates.gender = draft.gender;
-      updatedPreferences.gender = draft.gender;
-    }
-    if (goalString) {
-      updates.fitness_goal = goalString;
-    }
-    if (draft.metrics.age !== null) {
-      updates.age = Math.round(draft.metrics.age);
-    }
-    if (draft.metrics.height !== null) {
-      updates.height = draft.metrics.height;
-    }
-    if (draft.metrics.weight !== null) {
-      updates.weight = draft.metrics.weight;
-    }
-
-    const { error } = await supabase.from("profiles").upsert(updates, { onConflict: "id" });
-
-    if (error) {
-      console.warn("Failed to sync onboarding draft to profiles:", error.message);
-      return false;
-    }
-
-    // Keep draft marked as synced
-    localStorage.setItem("smartfit_onboarding_synced", "true");
-    localStorage.setItem(PLAN_CACHE_KEY, JSON.stringify(plan));
-    return true;
-  } catch (err) {
-    console.error("Error during syncOnboardingToProfile:", err);
-    return false;
+    });
   }
+
+  clearOnboardingDraft();
+  localStorage.removeItem("smartfit_guest_plan_active");
 }
 
 /**
- * Smart Air Traffic Controller: Checks if a user has completed onboarding
- * or needs to be redirected to the calibration flow.
+ * Where to go after signing in: the page the user wanted, or the setup if the account
+ * has no details yet. The setup is offered once per visit and can be skipped.
  */
 export async function checkUserOnboardingStatus(
   userId: string,
   preferredReturnUrl?: string
 ): Promise<{ completed: boolean; targetUrl: string }> {
-  try {
-    // 1. If user already filled their draft on this device, sync it and unlock dashboard
-    if (hasLocalOnboardingDraft()) {
-      await syncOnboardingToProfile(userId);
-      const dest =
-        !preferredReturnUrl || preferredReturnUrl === "/" || preferredReturnUrl === "/auth"
-          ? "/app/today"
-          : preferredReturnUrl;
-      return { completed: true, targetUrl: dest };
-    }
+  const destination =
+    !preferredReturnUrl || preferredReturnUrl === "/" || preferredReturnUrl === "/auth"
+      ? "/app/today"
+      : preferredReturnUrl;
 
-    // 2. Fetch existing profile from Supabase
+  try {
+    await saveSetupToAccount(userId, { replace: false });
+
     const { data: profile, error } = await supabase
       .from("profiles")
-      .select("fitness_goal, gender, weight, height, preferences")
+      .select("fitness_goal, gender:biological_sex, weight, preferences")
       .eq("id", userId)
-      .maybeSingle();
+      .single();
+    if (error) throw error;
 
-    if (error) {
-      console.warn("Could not query user profile for onboarding gate:", error.message);
-      const dest =
-        !preferredReturnUrl || preferredReturnUrl === "/" || preferredReturnUrl === "/auth"
-          ? "/app/today"
-          : preferredReturnUrl;
-      return { completed: true, targetUrl: dest };
-    }
-
-    // 3. Check for completion flag or essential profile metrics
-    const prefs = (profile?.preferences as Record<string, any>) || {};
-    const hasCompletedFlag = prefs.onboardingCompleted === true;
-    const hasCoreMetrics = Boolean(profile?.fitness_goal && (profile?.gender || profile?.weight));
-
-    if (hasCompletedFlag || hasCoreMetrics) {
-      const dest =
-        !preferredReturnUrl || preferredReturnUrl === "/" || preferredReturnUrl === "/auth"
-          ? "/app/today"
-          : preferredReturnUrl;
-      return { completed: true, targetUrl: dest };
-    }
-
-    // 4. Brand new user who bypassed onboarding -> redirect to /onboarding/basics
-    return { completed: false, targetUrl: "/onboarding/basics" };
+    if (needsSetup(profile)) return { completed: false, targetUrl: "/onboarding/basics" };
   } catch (err) {
-    console.error("Error in checkUserOnboardingStatus:", err);
-    return { completed: true, targetUrl: preferredReturnUrl || "/app/today" };
+    console.error("Could not check the setup:", err);
   }
+  return { completed: true, targetUrl: destination };
 }
 
+const SETUP_OFFERED_KEY = "smartfit_setup_offered";
+
+/** True once per visit for an account without body details, so "Skip" always works. */
+export function needsSetup(profile: any): boolean {
+  const isSetUp =
+    profile?.preferences?.onboardingCompleted === true ||
+    Boolean(profile?.fitness_goal && (profile?.gender || profile?.weight));
+  if (isSetUp || hasFinishedDraft() || sessionStorage.getItem(SETUP_OFFERED_KEY)) return false;
+  sessionStorage.setItem(SETUP_OFFERED_KEY, "true");
+  return true;
+}

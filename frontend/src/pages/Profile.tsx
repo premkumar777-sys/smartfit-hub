@@ -31,10 +31,11 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
+import { loadWorkouts } from "@/lib/workoutStore";
+import { parseDurationMinutes, parseVolumeKg } from "@/lib/workoutStats";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { useGamification } from "@/hooks/useGamification";
-import { updateOnboardingDraft } from "@/lib/onboarding";
 import { cn } from "@/lib/utils";
 import { DesktopSidebar } from "@/components/DesktopSidebar";
 
@@ -48,8 +49,9 @@ const FITNESS_GOALS = [
   "Functional mobility & agility",
 ];
 
+const DEFAULT_AVATAR = "/default-avatar.svg";
+
 const PRESET_AVATARS = [
-  "/prem-avatar.jpg",
   "/workouts/upper_body_male.jpg",
   "/workouts/lower_body_male.jpg",
   "/workouts/upper_body_female.jpg",
@@ -71,11 +73,11 @@ export default function Profile() {
   const [editOpen, setEditOpen] = useState(false);
   const [fullName, setFullName] = useState("");
   const [bio, setBio] = useState("");
-  const [height, setHeight] = useState<number | string>(178);
-  const [weight, setWeight] = useState<number | string>(74);
-  const [age, setAge] = useState<number | string>(26);
+  const [height, setHeight] = useState<number | string>("");
+  const [weight, setWeight] = useState<number | string>("");
+  const [age, setAge] = useState<number | string>("");
   const [fitnessGoal, setFitnessGoal] = useState("Build muscle & strength");
-  const [avatarUrl, setAvatarUrl] = useState("/prem-avatar.jpg");
+  const [avatarUrl, setAvatarUrl] = useState("/default-avatar.svg");
   const [savingProfile, setSavingProfile] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
@@ -104,44 +106,19 @@ export default function Profile() {
         if (data) {
           setProfile(data);
           const loadedName = data.full_name || authUser?.user_metadata?.full_name || "";
-          const loadedAvatar = data.avatar_url || authUser?.user_metadata?.avatar_url || "/prem-avatar.jpg";
+          const loadedAvatar = data.avatar_url || authUser?.user_metadata?.avatar_url || "/default-avatar.svg";
           setFullName(loadedName);
           setBio(data.bio || "");
-          setHeight(Number(data.height) || Number(data.height_cm) || 178);
-          setWeight(Number(data.weight) || Number(data.weight_kg) || 74);
-          setAge(Number(data.age) || 26);
+          setHeight(data.height ?? "");
+          setWeight(data.weight ?? "");
+          setAge(data.age ?? "");
           setFitnessGoal(data.fitness_goal || "Build muscle & strength");
           setAvatarUrl(loadedAvatar);
 
-          if (loadedName) {
-            localStorage.setItem("smartfit_profile_name", loadedName);
-          }
-          if (loadedAvatar) {
-            localStorage.setItem("smartfit_user_avatar", loadedAvatar);
-          }
         }
 
-        // 2. Load completed workouts telemetry from Supabase
-        const { data: workoutsData, error: workoutsErr } = await supabase
-          .from("completed_workouts")
-          .select("*")
-          .eq("user_id", userId)
-          .order("created_at", { ascending: false })
-          .limit(25);
-
-        if (!workoutsErr && workoutsData && workoutsData.length > 0) {
-          setWorkouts(workoutsData);
-        } else {
-          // Local storage fallback for offline / guest migration
-          const savedWorkouts = localStorage.getItem("smartfit_completed_workouts_v1");
-          if (savedWorkouts) {
-            try {
-              setWorkouts(JSON.parse(savedWorkouts));
-            } catch (e) {
-              console.warn("Could not parse local workouts:", e);
-            }
-          }
-        }
+        // 2. Load completed workouts
+        setWorkouts(await loadWorkouts(authUser));
       } catch (err) {
         console.error("Error loading profile from Supabase:", err);
       } finally {
@@ -164,18 +141,17 @@ export default function Profile() {
     setSavingProfile(true);
 
     try {
-      const parsedHeight = Number(height) || 178;
-      const parsedWeight = Number(weight) || 74;
-      const parsedAge = Number(age) || 26;
+      // Leave out what the user has not filled in, so nothing made up is saved
+      const typed = (value: number | string) => (Number(value) > 0 ? Number(value) : undefined);
 
       const updates: Record<string, any> = {
         full_name: fullName.trim(),
         bio: bio.trim(),
-        height: parsedHeight,
-        weight: parsedWeight,
-        age: parsedAge,
+        ...(typed(height) && { height: typed(height) }),
+        ...(typed(weight) && { weight: typed(weight) }),
+        ...(typed(age) && { age: Math.round(typed(age)!) }),
         fitness_goal: fitnessGoal,
-        avatar_url: avatarUrl,
+        ...(avatarUrl !== DEFAULT_AVATAR && { avatar_url: avatarUrl }),
         updated_at: new Date().toISOString(),
       };
 
@@ -191,24 +167,7 @@ export default function Profile() {
         ...updates,
       }));
 
-      // Synchronize with local onboarding state so workout calculations across the app remain synced
-      if (fullName.trim()) {
-        localStorage.setItem("smartfit_profile_name", fullName.trim());
-      }
-      if (avatarUrl) {
-        localStorage.setItem("smartfit_user_avatar", avatarUrl);
-      }
-      updateOnboardingDraft({
-        goals: [fitnessGoal],
-        metrics: {
-          age: parsedAge,
-          height: parsedHeight,
-          weight: parsedWeight,
-          units: "metric",
-        },
-      });
-
-      toast.success("Profile updated in Supabase!");
+      toast.success("Profile updated!");
       setEditOpen(false);
     } catch (err: any) {
       toast.error(err.message || "Failed to update profile");
@@ -231,16 +190,17 @@ export default function Profile() {
     return "Member since Jan 2026";
   })();
 
-  const heightVal = Number(profile?.height) || Number(profile?.height_cm) || 178;
-  const weightVal = Number(profile?.weight) || Number(profile?.weight_kg) || 74;
-  const ageVal = Number(profile?.age) || 26;
-  const genderVal = profile?.gender ? profile.gender.charAt(0).toUpperCase() + profile.gender.slice(1) : "Athlete";
+  // Null when the user has not told us, so the page can say so
+  const heightVal = Number(profile?.height) || null;
+  const weightVal = Number(profile?.weight) || null;
+  const ageVal = Number(profile?.age) || null;
+  const sex: string | undefined = profile?.biological_sex;
+  const genderVal = sex ? sex.charAt(0).toUpperCase() + sex.slice(1) : "–";
   const goalVal = profile?.fitness_goal || "Build muscle & strength";
-  const dailyCalories = profile?.daily_calories_target || 2450;
+  const dailyCalories = profile?.daily_calories_target ?? "–";
 
   // Safe BMI calculation
-  const bmiNumber = weightVal / ((heightVal / 100) * (heightVal / 100));
-  const bmiVal = isNaN(bmiNumber) || !isFinite(bmiNumber) ? "23.4" : bmiNumber.toFixed(1);
+  const bmiVal = heightVal && weightVal ? (weightVal / (heightVal / 100) ** 2).toFixed(1) : null;
 
   const getBmiCategory = (bmi: number) => {
     if (bmi < 18.5) return { label: "Underweight", color: "text-amber-400" };
@@ -249,29 +209,15 @@ export default function Profile() {
     return { label: "High Density", color: "text-purple-400" };
   };
 
-  const bmiCategory = getBmiCategory(Number(bmiVal));
+  const bmiCategory = bmiVal ? getBmiCategory(Number(bmiVal)) : { label: "Add height and weight", color: "text-white/50" };
 
-  // Dynamic Weekly Stats calculation
-  const weeklyWorkoutsCount = Math.max(
-    workouts.filter((w) => {
-      const workoutDate = new Date(w.date || w.created_at);
-      const now = new Date();
-      const diffTime = Math.abs(now.getTime() - workoutDate.getTime());
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      return diffDays <= 7;
-    }).length,
-    gamification.totalWorkouts > 0 ? Math.min(gamification.totalWorkouts, 4) : 0
-  );
-
-  const weeklyTimeMinutes = workouts.reduce((acc, curr) => {
-    const mins = parseInt(curr.duration, 10) || 45;
-    return acc + mins;
-  }, 0) || 180;
-
-  const weeklyVolumeKg = workouts.reduce((acc, curr) => {
-    const vol = Number(curr.volume) || 0;
-    return acc + vol;
-  }, 0) || 9450;
+  // The last 7 days
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const weekWorkouts = workouts.filter((w) => new Date(w.created_at || w.date).getTime() >= weekAgo);
+  const weeklyWorkoutsCount = weekWorkouts.length;
+  const weeklyTimeMinutes = weekWorkouts.reduce((sum, w) => sum + parseDurationMinutes(w.duration), 0);
+  const weeklyVolumeKg = weekWorkouts.reduce((sum, w) => sum + parseVolumeKg(w.volume), 0);
+  const weeklyTarget = profile?.preferences?.weeklyTarget ?? profile?.preferences?.trainingDays?.length ?? 4;
 
   // Weekly Schedule items
   const dayNames = [
@@ -368,7 +314,7 @@ export default function Profile() {
                 alt={displayName}
                 className="w-full h-full object-cover"
                 onError={(e) => {
-                  (e.target as HTMLImageElement).src = "/prem-avatar.jpg";
+                  (e.target as HTMLImageElement).src = "/default-avatar.svg";
                 }}
               />
               <button
@@ -508,7 +454,7 @@ export default function Profile() {
                     <div>
                       <Dumbbell className="w-4 h-4 mx-auto text-[#00FF9C]" />
                       <p className="font-bold text-sm text-white mt-1">
-                        {weeklyWorkoutsCount} of 4
+                        {weeklyWorkoutsCount} of {weeklyTarget}
                       </p>
                       <p className="text-[11px] text-white/50 font-medium">
                         Workouts
@@ -668,17 +614,17 @@ export default function Profile() {
                 <div className="grid grid-cols-3 gap-2.5 text-center">
                   <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
                     <Scale className="w-4 h-4 mx-auto text-[#00FF9C]" />
-                    <p className="font-bold text-lg text-white mt-1">{weightVal} kg</p>
+                    <p className="font-bold text-lg text-white mt-1">{weightVal ? `${weightVal} kg` : "–"}</p>
                     <p className="text-[11px] text-white/50 font-medium">Body Weight</p>
                   </div>
                   <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
                     <Ruler className="w-4 h-4 mx-auto text-[#00FF9C]" />
-                    <p className="font-bold text-lg text-white mt-1">{heightVal} cm</p>
+                    <p className="font-bold text-lg text-white mt-1">{heightVal ? `${heightVal} cm` : "–"}</p>
                     <p className="text-[11px] text-white/50 font-medium">Height</p>
                   </div>
                   <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
                     <Activity className="w-4 h-4 mx-auto text-[#00FF9C]" />
-                    <p className="font-bold text-lg text-white mt-1">{bmiVal}</p>
+                    <p className="font-bold text-lg text-white mt-1">{bmiVal ?? "–"}</p>
                     <p className={cn("text-[11px] font-semibold", bmiCategory.color)}>
                       {bmiCategory.label}
                     </p>
@@ -688,7 +634,7 @@ export default function Profile() {
                 {/* Additional Metrics Row */}
                 <div className="grid grid-cols-3 gap-2.5 text-center mt-2.5">
                   <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
-                    <p className="font-bold text-base text-white">{ageVal} yrs</p>
+                    <p className="font-bold text-base text-white">{ageVal ? `${ageVal} yrs` : "–"}</p>
                     <p className="text-[11px] text-white/50 font-medium">Age</p>
                   </div>
                   <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">

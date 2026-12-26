@@ -10,7 +10,7 @@ import { z } from "zod";
 import { Loader2, Mail, Lock, User, Key, KeyRound, ShieldAlert, Eye, EyeOff, ArrowRight, Flame, TrendingUp, Utensils } from "lucide-react";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { motion } from "framer-motion";
-import { syncOnboardingToProfile, checkUserOnboardingStatus } from "@/lib/onboarding";
+import { checkUserOnboardingStatus } from "@/lib/onboarding";
 
 const authSchema = z.object({
   email: z.string().trim().email({ message: "Invalid email address" }).max(255),
@@ -152,9 +152,6 @@ export default function Auth() {
         return;
       }
 
-      if (signInData?.session) {
-        syncOnboardingToProfile(signInData.session.user.id).catch(console.error);
-      }
 
       toast({
         title: "Welcome back!",
@@ -294,9 +291,6 @@ export default function Auth() {
 
       if (signInError) throw signInError;
 
-      if (verifiedSignInData?.session?.user) {
-        syncOnboardingToProfile(verifiedSignInData.session.user.id).catch(console.error);
-      }
 
       toast({
         title: "Welcome to SmartFit AI!",

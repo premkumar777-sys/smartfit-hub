@@ -303,7 +303,7 @@ export const FloatingChatbot = () => {
     }
     supabase
       .from("profiles")
-      .select("full_name, username, fitness_goal, daily_calories_target, preferences, age, height, weight, gender")
+      .select("full_name, username, fitness_goal, daily_calories_target, preferences, age, height, weight, gender:biological_sex, protein_target, carbs_target, fats_target")
       .eq("id", user.id)
       .single()
       .then(({ data }) => {

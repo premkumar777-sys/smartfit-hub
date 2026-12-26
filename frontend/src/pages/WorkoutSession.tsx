@@ -30,6 +30,8 @@ import {
 import { WorkoutSummaryLogModal } from "@/components/WorkoutSummaryLogModal";
 import { WorkoutSummaryData } from "@/components/WorkoutSummaryCard";
 import { supabase } from "@/integrations/supabase/client";
+import { saveWorkout } from "@/lib/workoutStore";
+import { parseDurationMinutes } from "@/lib/workoutStats";
 import { Button } from "@/components/ui/button";
 import { Container } from "@/components/Container";
 import { toast } from "sonner";
@@ -974,13 +976,15 @@ const WorkoutSession = () => {
 
     // ─── Reset Session ──────────────────────────────────
     const resetSession = () => {
-        setRepState({
+        setRepState((prev) => ({
+            ...prev,
             count: 0,
             phase: "up",
             angle: 0,
+            depthProgress: 0,
             feedback: "Session reset. Get into starting position!",
             feedbackType: "info",
-        });
+        }));
         setSessionStats({ totalReps: 0, bestAngle: 0, duration: 0 });
         setSessionStartTime(Date.now());
     };
@@ -1031,41 +1035,16 @@ const WorkoutSession = () => {
         setIsLogModalOpen(true);
     };
 
-    const saveWorkoutLog = async (workout: WorkoutSummaryData) => {
-        const id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Math.random().toString(36).substring(2));
-        const newWorkout = { ...workout, id };
+    const saveWorkoutLog = async (data: WorkoutSummaryData) => {
+        const { data: { session } } = await supabase.auth.getSession();
+        const { uploaded } = await saveWorkout(session?.user ?? null, data);
+        const xpEarned = gamification.recordWorkout(parseDurationMinutes(data.duration));
 
-        const savedWorkouts = localStorage.getItem("smartfit_completed_workouts_v1");
-        let workoutsList = savedWorkouts ? JSON.parse(savedWorkouts) : [];
-        workoutsList = [newWorkout, ...workoutsList];
-        localStorage.setItem("smartfit_completed_workouts_v1", JSON.stringify(workoutsList));
-
-        const xpEarned = gamification.recordWorkout(parseInt(workout.duration, 10) || 45);
-        toast.success(`Workout logged!${xpEarned ? ` +${xpEarned} XP.` : ""} View it in the Progress page.`);
-
-
-        try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (user) {
-                await supabase.from("completed_workouts").insert({
-                    id,
-                    user_id: user.id,
-                    routine_name: workout.routineName,
-                    date: workout.date,
-                    duration: workout.duration,
-                    sets: workout.sets,
-                    volume: workout.volume,
-                    kcal: workout.kcal,
-                    muscle_groups: workout.muscleGroups,
-                    exercises: workout.exercises,
-                    personal_records_count: workout.personalRecordsCount,
-                    photo_url: workout.photoUrl
-                });
-            }
-        } catch (e) {
-            // ignore table doesn't exist
+        if (uploaded) {
+            toast.success(`Workout logged!${xpEarned ? ` +${xpEarned} XP.` : ""} View it in the Progress page.`);
+        } else {
+            toast.warning("Workout kept on this device. It will be sent to your account when you open Progress with a connection.");
         }
-
         navigate("/progress");
     };
 

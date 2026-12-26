@@ -8,6 +8,18 @@ import { Label } from "@/components/ui/label";
 import { Progress as ProgressBar } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
+import { Account, readForAccount, writeForAccount } from "@/lib/accountStorage";
+import {
+  BodyMeasurements,
+  deleteBodyData,
+  GoalData,
+  loadGoal,
+  loadMeasurements,
+  saveGoal as storeGoal,
+  saveMeasurement as storeMeasurement,
+} from "@/lib/bodyData";
+import { deleteWorkout as removeWorkout, loadWorkouts, saveWorkout as storeWorkout } from "@/lib/workoutStore";
+import { parseDurationMinutes } from "@/lib/workoutStats";
 import { localDateKey } from "@/lib/date";
 import { toast } from "sonner";
 import {
@@ -30,31 +42,35 @@ interface ProgressLog {
   weight: number | null;
   notes?: string | null;
   created_at: string;
+  /** True once the account has it. Until then this device has the only copy. */
+  synced?: boolean;
 }
 
-interface BodyMeasurements {
-  date: string;
-  chest?: number;
-  waist?: number;
-  hips?: number;
-  arms?: number;
-  thighs?: number;
-}
+const oldestLog = (logs: ProgressLog[]) => logs[logs.length - 1]?.created_at;
 
-interface GoalData {
-  targetWeight: number;
-  targetDate: string;
-  startWeight: number;
-  startDate: string;
+// Weights that never reached the account are sent again, never dropped
+async function addWaitingLogs(account: Account, saved: ProgressLog[]): Promise<ProgressLog[]> {
+  const local = readForAccount<ProgressLog[]>(PROGRESS_KEY, account, oldestLog) ?? [];
+  const savedIds = new Set(saved.map((log) => log.id));
+  // Only entries made while signed in to this account, or as a visitor, can still be waiting
+  const waiting = local.filter((log) => !log.synced && !savedIds.has(log.id) && (!log.user_id || log.user_id === account.id));
+  const oldestSaved = saved.length === 90 ? saved[saved.length - 1].date : "";
+  const missing = waiting.filter((log) => log.date >= oldestSaved);
+  if (missing.length > 0) {
+    const { error } = await supabase.from("progress_logs").upsert(
+      missing.map(({ id, date, weight, notes }) => ({ id, user_id: account.id, date, weight, notes })),
+      { onConflict: "id", ignoreDuplicates: true }
+    );
+    if (error) console.error("Could not upload waiting weights:", error.message);
+  }
+  const all = [...missing, ...saved.map((log) => ({ ...log, synced: true }))].sort((a, b) => b.date.localeCompare(a.date));
+  writeForAccount(PROGRESS_KEY, account, all);
+  return all;
 }
 
 type DashboardPeriod = "week" | "month" | "quarter";
 
-const STORAGE_KEYS = {
-  MEASUREMENTS: "smartfit_measurements_v1",
-  GOALS: "smartfit_goals_v1",
-  PROGRESS: "smartfit_progress_v1",
-};
+const PROGRESS_KEY = "smartfit_progress_v1";
 
 export default function Progress() {
   const navigate = useNavigate();
@@ -62,7 +78,8 @@ export default function Progress() {
   const [weight, setWeight] = useState("");
   const [notes, setNotes] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [userId, setUserId] = useState<string | null>(null);
+  const [account, setAccount] = useState<Account | null>(null);
+  const userId = account?.id ?? null;
   const [chartPeriod, setChartPeriod] = useState<30 | 60 | 90>(30);
   const [dashboardPeriod, setDashboardPeriod] = useState<DashboardPeriod>("month");
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
@@ -91,7 +108,7 @@ export default function Progress() {
         let loadedLogs: ProgressLog[] = [];
 
         if (user) {
-          setUserId(user.id);
+          setAccount(user);
           const { data, error } = await supabase
             .from('progress_logs')
             .select('*')
@@ -100,78 +117,27 @@ export default function Progress() {
             .limit(90);
 
           if (!error && data) {
-            loadedLogs = data;
+            loadedLogs = await addWaitingLogs(user, data);
           } else {
             console.warn("Supabase fetch failed, falling back to localStorage:", error?.message);
             // Fallback to localStorage if DB fails
-            const saved = localStorage.getItem(STORAGE_KEYS.PROGRESS);
-            if (saved) loadedLogs = JSON.parse(saved);
+            loadedLogs = readForAccount<ProgressLog[]>(PROGRESS_KEY, user, oldestLog) ?? [];
           }
         } else {
           // Fallback to localStorage for guests
-          const saved = localStorage.getItem(STORAGE_KEYS.PROGRESS);
-          if (saved) {
-            try {
-              loadedLogs = JSON.parse(saved);
-            } catch { /* ignore */ }
-          }
+          loadedLogs = readForAccount<ProgressLog[]>(PROGRESS_KEY, null) ?? [];
         }
 
         setLogs(loadedLogs);
 
-        // Load measurements from localStorage
-        const savedMeasurements = localStorage.getItem(STORAGE_KEYS.MEASUREMENTS);
-        if (savedMeasurements) {
-          setMeasurements(JSON.parse(savedMeasurements));
-        }
-
-        // Load goals from localStorage
-        const savedGoals = localStorage.getItem(STORAGE_KEYS.GOALS);
-        if (savedGoals) {
-          setGoal(JSON.parse(savedGoals));
-        }
-
-        // Load completed workouts from localStorage
-        const savedWorkouts = localStorage.getItem("smartfit_completed_workouts_v1");
-        if (savedWorkouts) {
-          try {
-            setCompletedWorkouts(JSON.parse(savedWorkouts));
-          } catch (e) {
-            console.error(e);
-          }
-        }
-
-        if (user) {
-          try {
-            const { data, error } = await supabase
-              .from('completed_workouts')
-              .select('*')
-              .eq('user_id', user.id)
-              .order('created_at', { ascending: false })
-              .limit(500);
-            if (!error && data) {
-              const mapped: WorkoutSummaryData[] = data.map((row: any) => ({
-                id: row.id,
-                routineName: row.routine_name,
-                date: row.date,
-                duration: row.duration,
-                sets: row.sets,
-                volume: row.volume,
-                kcal: row.kcal,
-                muscleGroups: row.muscle_groups || [],
-                exercises: row.exercises || [],
-                personalRecordsCount: row.personal_records_count || 0,
-                photoUrl: row.photo_url
-              }));
-              setCompletedWorkouts(mapped);
-              localStorage.setItem("smartfit_completed_workouts_v1", JSON.stringify(mapped));
-            } else if (error) {
-              console.error("Could not load completed workouts from Supabase:", error.message);
-            }
-          } catch (error) {
-            console.error("Could not load completed workouts from Supabase:", error);
-          }
-        }
+        const [savedMeasurements, savedGoal, savedWorkouts] = await Promise.all([
+          loadMeasurements(user),
+          loadGoal(user),
+          loadWorkouts(user),
+        ]);
+        setMeasurements(savedMeasurements);
+        setGoal(savedGoal);
+        setCompletedWorkouts(savedWorkouts);
       } catch (err) {
         console.error("Error loading data:", err);
         // Don't toast error if we have a valid fallback or it's just a missing table
@@ -307,7 +273,7 @@ export default function Progress() {
     // Update UI immediately (using functional update to avoid stale state)
     setLogs(prev => {
       const newLogs = [entry, ...prev].slice(0, 90);
-      localStorage.setItem(STORAGE_KEYS.PROGRESS, JSON.stringify(newLogs));
+      writeForAccount(PROGRESS_KEY, account, newLogs);
       return newLogs;
     });
 
@@ -330,6 +296,7 @@ export default function Progress() {
         .then(({ error }) => {
           if (error) {
             console.warn("Supabase sync failed:", error.message);
+            toast.warning("Kept on this device. It will be sent to your account next time you open this page.");
           }
         });
     }
@@ -343,17 +310,14 @@ export default function Progress() {
 
         if (isUUID) {
           const { error } = await supabase.from('progress_logs').delete().eq('id', logId);
-          // If error is not "Not Found", log it but proceed with local deletion
-          if (error && error.code !== 'PGRST116') {
-            console.warn("Supabase delete failed:", error.message);
-          }
+          if (error) throw error;
         }
       }
 
       // Always remove from local state and storage
       setLogs(prev => {
         const newLogs = prev.filter((l) => l.id !== logId);
-        localStorage.setItem(STORAGE_KEYS.PROGRESS, JSON.stringify(newLogs));
+        writeForAccount(PROGRESS_KEY, account, newLogs);
         return newLogs;
       });
       toast.success("Entry deleted");
@@ -363,7 +327,7 @@ export default function Progress() {
     }
   };
 
-  const saveMeasurement = () => {
+  const saveMeasurement = async () => {
     if (!newMeasurement.chest && !newMeasurement.waist && !newMeasurement.hips && !newMeasurement.arms && !newMeasurement.thighs) {
       toast.error("Please enter at least one measurement");
       return;
@@ -374,9 +338,7 @@ export default function Progress() {
       ...newMeasurement,
     };
 
-    const updated = [entry, ...measurements].slice(0, 50);
-    setMeasurements(updated);
-    localStorage.setItem(STORAGE_KEYS.MEASUREMENTS, JSON.stringify(updated));
+    setMeasurements(await storeMeasurement(account, entry));
     setNewMeasurement({});
     const xpGained = gamification.recordProgressLog();
 
@@ -402,97 +364,54 @@ export default function Progress() {
     };
 
     setGoal(goalData);
-    localStorage.setItem(STORAGE_KEYS.GOALS, JSON.stringify(goalData));
+    void storeGoal(account, goalData);
     setNewGoal({ targetWeight: "", targetDate: "" });
     toast.success("Goal set!");
   };
 
-  const saveWorkout = async (workout: WorkoutSummaryData) => {
-    const id = (workout as any).id || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Math.random().toString(36).substring(2));
-    const newWorkout = { ...workout, id };
+  const saveWorkout = async (data: WorkoutSummaryData) => {
+    const { workout, uploaded } = await storeWorkout(account, data);
+    setCompletedWorkouts((prev) => [workout, ...prev]);
 
-    setCompletedWorkouts((prev) => {
-      const updated = [newWorkout, ...prev];
-      localStorage.setItem("smartfit_completed_workouts_v1", JSON.stringify(updated));
-      return updated;
-    });
-
-    const xpEarned = gamification.recordWorkout(parseInt(workout.duration, 10) || 45);
-    toast.success(xpEarned ? `Workout logged! +${xpEarned} XP` : "Workout logged successfully!");
-
-    if (userId) {
-      try {
-        const { error } = await supabase.from("completed_workouts").insert({
-          id,
-          user_id: userId,
-          routine_name: workout.routineName,
-          date: workout.date,
-          duration: workout.duration,
-          sets: workout.sets,
-          volume: workout.volume,
-          kcal: workout.kcal,
-          muscle_groups: workout.muscleGroups,
-          exercises: workout.exercises,
-          personal_records_count: workout.personalRecordsCount,
-          photo_url: workout.photoUrl
-        });
-        if (error) {
-          console.error("Could not sync completed workout to Supabase:", error.message);
-          toast.error("Workout is saved on this device but could not sync to your account");
-        }
-      } catch (error) {
-        console.error("Could not sync completed workout to Supabase:", error);
-        toast.error("Workout is saved on this device but could not sync to your account");
-      }
-    }
+    const xpEarned = gamification.recordWorkout(parseDurationMinutes(data.duration));
+    if (uploaded) toast.success(xpEarned ? `Workout logged! +${xpEarned} XP` : "Workout logged successfully!");
+    else toast.warning("Workout kept on this device. It will be sent to your account next time you open this page.");
   };
 
   const deleteWorkout = async (id: string) => {
-    setCompletedWorkouts((prev) => {
-      const updated = prev.filter((w: any) => w.id !== id);
-      localStorage.setItem("smartfit_completed_workouts_v1", JSON.stringify(updated));
-      return updated;
-    });
-
-    toast.success("Workout log deleted");
-
-    if (userId) {
-      try {
-        await supabase.from("completed_workouts").delete().eq("id", id);
-      } catch (err) {
-        // ignore
-      }
+    try {
+      await removeWorkout(account, id);
+      setCompletedWorkouts((prev) => prev.filter((w: any) => w.id !== id));
+      toast.success("Workout log deleted");
+    } catch (error) {
+      console.error("Could not delete the workout:", error);
+      toast.error("The workout could not be deleted. Please try again.");
     }
   };
 
   const resetAllData = async () => {
-    if (!window.confirm("ARE YOU SURE? This will permanently delete all your weight logs, measurements, goals, XP, and streaks. This cannot be undone.")) {
+    if (!window.confirm("ARE YOU SURE? This will permanently delete all your weight logs, measurements, goals, XP, and streaks. This cannot be undone. Your saved workouts are kept.")) {
       return;
     }
 
     try {
       setIsLoading(true);
 
-      // 1. Reset Gamification (XP, Streak, Levels)
-      await gamification.resetData();
-
-      // 2. Clear Supabase progress logs
+      // Stop at the first problem, so we never claim something was deleted when it was not
       if (userId) {
         const { error } = await supabase.from('progress_logs').delete().eq('user_id', userId);
-        if (error) console.error("Error clearing logs from Supabase:", error);
+        if (error) throw error;
       }
+      writeForAccount(PROGRESS_KEY, account, []);
+      await deleteBodyData(account);
+      await gamification.resetData();
 
-      // 3. Clear all LocalStorage items
-      localStorage.removeItem(STORAGE_KEYS.PROGRESS);
-      localStorage.removeItem(STORAGE_KEYS.MEASUREMENTS);
-      localStorage.removeItem(STORAGE_KEYS.GOALS);
-
-      // 4. Update local state
+      // Update what is on screen
       setLogs([]);
       setMeasurements([]);
       setGoal(null);
 
-      toast.success("All data has been reset to zero.");
+      toast.success("Your progress has been reset.");
     } catch (err) {
       console.error("Error during reset:", err);
       toast.error("Failed to reset data");
