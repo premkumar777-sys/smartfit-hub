@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Container } from "@/components/Container";
 import { supabase } from "@/integrations/supabase/client";
+import { readForAccount, writeForAccount } from "@/lib/accountStorage";
 import { useAuth } from "@/hooks/use-auth";
 
 // --- Types ---
@@ -104,9 +105,11 @@ function useCountdown(targetIsoDate: string) {
   return timeLeft;
 }
 
+const RSVPS_KEY = "smartfit_user_rsvps";
+
 export default function Events() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
 
   // Leaderboard States
   const [leaderboardData, setLeaderboardData] = useState<any[]>([]);
@@ -145,14 +148,10 @@ export default function Events() {
   const [selectedStatus, setSelectedStatus] = useState<EventStatus>("All");
 
   // User RSVPs persisted state
-  const [userRsvps, setUserRsvps] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem("smartfit_user_rsvps");
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [userRsvps, setUserRsvps] = useState<string[]>([]);
+  useEffect(() => {
+    if (!isAuthLoading) setUserRsvps(readForAccount<string[]>(RSVPS_KEY, user) ?? []);
+  }, [isAuthLoading, user]);
 
   // Modal states
   const [rsvpEvent, setRsvpEvent] = useState<EventItem | null>(null);
@@ -216,11 +215,7 @@ export default function Events() {
     setTimeout(() => {
       const updated = [...userRsvps, rsvpEvent.id];
       setUserRsvps(updated);
-      try {
-        localStorage.setItem("smartfit_user_rsvps", JSON.stringify(updated));
-      } catch (err) {
-        console.error(err);
-      }
+      writeForAccount(RSVPS_KEY, user, updated);
 
       setIsSubmittingRsvp(false);
 

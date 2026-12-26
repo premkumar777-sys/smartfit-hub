@@ -24,13 +24,14 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { readForAccount, writeForAccount } from "@/lib/accountStorage";
 import { localDateKey } from "@/lib/date";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { useGamification } from "@/hooks/useGamification";
 import { cn } from "@/lib/utils";
 import { DesktopSidebar } from "@/components/DesktopSidebar";
-import { getPersonalizedPlan, PersonalizedPlan, hasLocalOnboardingDraft } from "@/lib/onboarding";
+import { getPersonalizedPlan, needsSetup, PersonalizedPlan } from "@/lib/onboarding";
 import { getPersonalizedWorkoutHero } from "@/lib/workoutImages";
 import { NotificationOptInCard } from "@/components/NotificationOptInCard";
 
@@ -44,11 +45,28 @@ export default function Dashboard() {
   const [plan, setPlan] = useState<PersonalizedPlan>(() => getPersonalizedPlan());
 
   // Water tracking state (persisted locally)
-  const [waterGlasses, setWaterGlasses] = useState<number>(() => {
-    const today = localDateKey();
-    const stored = localStorage.getItem(`smartfit_water_${today}`);
-    return stored ? parseInt(stored, 10) : 0;
-  });
+  const waterKey = `smartfit_water_${localDateKey()}`;
+  const [waterGlasses, setWaterGlasses] = useState(0);
+  useEffect(() => {
+    if (!authLoading) setWaterGlasses(readForAccount<number>(waterKey, authUser) ?? 0);
+  }, [authLoading, authUser, waterKey]);
+
+  // Calories logged today, or null until they have loaded
+  const [caloriesToday, setCaloriesToday] = useState<number | null>(null);
+  useEffect(() => {
+    if (!authUser?.id) return;
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    supabase
+      .from("nutrition_logs")
+      .select("calories")
+      .eq("user_id", authUser.id)
+      .gte("logged_at", midnight.toISOString())
+      .then(({ data, error }) => {
+        if (error) console.error("Could not load today's meals:", error.message);
+        else setCaloriesToday(Math.round(data.reduce((sum, meal) => sum + Number(meal.calories), 0)));
+      });
+  }, [authUser?.id]);
 
   // Gym check-in state
   const isCheckedIn = gamification.hasCheckedInToday;
@@ -60,17 +78,12 @@ export default function Dashboard() {
       try {
         const { data } = await supabase
           .from("profiles")
-          .select("full_name, username, avatar_url, preferences, daily_calories_target, fitness_goal, gender, age, height, weight")
+          .select("full_name, username, avatar_url, preferences, daily_calories_target, fitness_goal, gender:biological_sex, age, height, weight, protein_target, carbs_target, fats_target")
           .eq("id", userId)
           .single();
 
         if (data) {
-          const prefs = (data.preferences as Record<string, any>) || {};
-          const hasCompletedFlag = prefs.onboardingCompleted === true;
-          const hasMetrics = Boolean(data.fitness_goal && (data.gender || data.weight));
-
-          // If athlete has no metrics, no onboarding completion, and no local draft, redirect to calibration
-          if (!hasCompletedFlag && !hasMetrics && !hasLocalOnboardingDraft()) {
+          if (needsSetup(data)) {
             navigate("/onboarding/basics", { replace: true });
             return;
           }
@@ -110,7 +123,6 @@ export default function Dashboard() {
 
   const rawName =
     profile?.full_name?.trim() ||
-    localStorage.getItem("smartfit_profile_name")?.trim() ||
     authUser?.user_metadata?.full_name?.trim() ||
     authUser?.user_metadata?.name?.trim() ||
     profile?.username?.trim() ||
@@ -137,8 +149,7 @@ export default function Dashboard() {
   const handleAddWater = () => {
     const next = Math.min(waterGlasses + 1, 12);
     setWaterGlasses(next);
-    const today = localDateKey();
-    localStorage.setItem(`smartfit_water_${today}`, next.toString());
+    writeForAccount(waterKey, authUser, next);
     toast.success(`Logged 1 glass of water (${next}/8) 💧`);
   };
 
@@ -365,7 +376,7 @@ export default function Dashboard() {
 
         <div className="mt-2.5">
           <p className="font-bold text-xl text-neutral-900 dark:text-neutral-100">
-            0 / {plan.dailyCalories.toLocaleString()}
+            {authUser ? caloriesToday?.toLocaleString() ?? "–" : 0} / {plan.dailyCalories.toLocaleString()}
           </p>
           <p className="text-[11px] text-[#1F7A5A] dark:text-[#4CC38A] font-semibold mt-1">
             Target: {plan.macros.protein}g protein
@@ -673,7 +684,7 @@ export default function Dashboard() {
     >
       {/* ── Desktop Left Sidebar (Only visible on lg screens) ── */}
       <DesktopSidebar
-        avatarUrl={profile?.avatar_url || "/prem-avatar.jpg"}
+        avatarUrl={profile?.avatar_url || "/default-avatar.svg"}
         userName={firstName}
       />
 
@@ -727,7 +738,7 @@ export default function Dashboard() {
               className="w-10 h-10 rounded-full overflow-hidden shadow-xs ring-2 ring-emerald-600/20 cursor-pointer active:scale-95 transition-transform"
             >
               <img
-                src={profile?.avatar_url || "/prem-avatar.jpg"}
+                src={profile?.avatar_url || "/default-avatar.svg"}
                 alt={firstName}
                 className="w-full h-full object-cover"
               />
@@ -795,7 +806,7 @@ export default function Dashboard() {
                 </div>
                 <div className="w-7 h-7 rounded-full overflow-hidden border border-[#00FF9C]/40 ring-1 ring-[#00FF9C]/20 shadow-xs">
                   <img
-                    src={profile?.avatar_url || localStorage.getItem("smartfit_user_avatar") || "/prem-avatar.jpg"}
+                    src={profile?.avatar_url || "/default-avatar.svg"}
                     alt={firstName}
                     className="w-full h-full object-cover"
                   />

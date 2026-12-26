@@ -36,6 +36,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
+import { savePreferences } from "@/lib/preferences";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/use-auth";
 import { useSubscription } from "@/hooks/useSubscription";
@@ -177,16 +178,11 @@ export default function Settings() {
 
     if (!authUser) return;
     try {
-      await supabase.from("profiles").upsert(
-        {
-          id: authUser.id,
-          preferences: nextPrefs,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "id" }
-      );
+      await savePreferences(updated);
     } catch (err: any) {
       console.error("Failed to auto-save preference:", err);
+      setPreferences(preferences);
+      toast.error("That setting could not be saved. Please try again.");
     }
   };
 
@@ -279,12 +275,12 @@ export default function Settings() {
     profile?.full_name ||
     authUser?.user_metadata?.full_name ||
     profile?.username ||
-    "Alex Morgan";
+    "Athlete";
 
   const displayEmail =
     authUser?.email ||
     authUser?.user_metadata?.email ||
-    "alex.morgan@smartfit.ai";
+    "";
 
   const isPro = hasPremiumAccess || plan?.plan_name?.toLowerCase().includes("pro");
 
@@ -358,7 +354,7 @@ export default function Settings() {
       }}
     >
       <DesktopSidebar
-        avatarUrl={profile?.avatar_url || "/prem-avatar.jpg"}
+        avatarUrl={profile?.avatar_url || "/default-avatar.svg"}
         userName={displayName}
       />
 

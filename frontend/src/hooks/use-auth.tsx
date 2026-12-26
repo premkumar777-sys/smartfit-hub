@@ -6,6 +6,7 @@ interface User {
   email: string;
   username?: string;
   avatar_url?: string;
+  created_at?: string;
 }
 
 export function useAuth() {
@@ -27,6 +28,7 @@ export function useAuth() {
           email: session.user.email!,
           username: (session.user as any).username || session.user.email!.split('@')[0],
           avatar_url: (session.user as any).avatar_url,
+          created_at: session.user.created_at,
         });
       } else {
         const storedBioUser = localStorage.getItem('smartfit_biometric_active_user');
@@ -51,6 +53,7 @@ export function useAuth() {
             email: session.user.email!,
             username: (session.user as any).username || session.user.email!.split('@')[0],
             avatar_url: (session.user as any).avatar_url,
+          created_at: session.user.created_at,
           });
         } else {
           const storedBioUser = localStorage.getItem('smartfit_biometric_active_user');

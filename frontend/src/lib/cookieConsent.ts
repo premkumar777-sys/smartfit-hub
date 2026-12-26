@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { savePreferences } from "@/lib/preferences";
 
 export interface CookieCategoryItem {
   name: string;
@@ -300,34 +301,10 @@ export async function persistCookiePreferences(
   // 4. Save to backend database for real user
   if (userId) {
     try {
-      const { data: profileData } = await supabase
-        .from("profiles")
-        .select("preferences")
-        .eq("id", userId)
-        .maybeSingle();
-
-      const existingPrefs = (profileData?.preferences || {}) as Record<string, any>;
-      const nextPrefs = {
-        ...existingPrefs,
+      await savePreferences({
         cookies: normalized,
         cookie_consent_updated_at: new Date().toISOString(),
-      };
-
-      const { error } = await supabase
-        .from("profiles")
-        .upsert(
-          {
-            id: userId,
-            preferences: nextPrefs,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "id" }
-        );
-
-      if (error) {
-        console.error("Failed to update cookie settings in backend profile:", error.message);
-        return false;
-      }
+      });
       return true;
     } catch (err) {
       console.error("Backend cookie sync error:", err);

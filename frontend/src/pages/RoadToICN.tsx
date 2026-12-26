@@ -10,7 +10,6 @@ import {
     Camera,
     Info,
     ChevronRight,
-    Sparkles,
     ShieldCheck,
     CheckCircle2,
     ArrowLeft
@@ -72,13 +71,6 @@ export default function RoadToICN() {
     });
     const [showOverlay, setShowOverlay] = useState(false);
     const [previewImage, setPreviewImage] = useState<string | null>(null);
-    const [isScanning, setIsScanning] = useState(false);
-    const [analysisResult, setAnalysisResult] = useState<{
-        balance: number;
-        feedback: string;
-        points: string[];
-    } | null>(null);
-    const [aiUpdated, setAiUpdated] = useState<Record<string, boolean>>({});
 
     // Readiness Formula: Score = (S * 0.3) + (C * 0.3) + (M * 0.2) + (P * 0.2)
     const readinessScore = useMemo(() => {
@@ -169,7 +161,6 @@ export default function RoadToICN() {
 
     const handleScoreChange = (metric: keyof typeof scores, value: number[]) => {
         setScores(prev => ({ ...prev, [metric]: value[0] }));
-        setAiUpdated(prev => ({ ...prev, [metric]: false }));
     };
 
     const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -181,58 +172,7 @@ export default function RoadToICN() {
         }
     };
 
-    const handleScan = () => {
-        if (!previewImage) return;
-        setIsScanning(true);
-        setAnalysisResult(null);
-
-        // Simulate scanning delay
-        setTimeout(() => {
-            setIsScanning(false);
-            const balanceScore = Math.floor(65 + Math.random() * 25);
-
-            // AI guestimates based on phase and "image analysis"
-            const conditioningScore = currentPhase === 'lean' ? Math.floor(75 + Math.random() * 15) : Math.floor(40 + Math.random() * 30);
-            const muscularityScore = currentPhase === 'build' ? Math.floor(70 + Math.random() * 20) : Math.floor(50 + Math.random() * 25);
-
-            setScores({
-                Symmetry: balanceScore,
-                Conditioning: conditioningScore,
-                Muscularity: muscularityScore,
-                Presence: scores.Presence // Presence remains manual for stagecraft
-            });
-
-            setAiUpdated({
-                Symmetry: true,
-                Conditioning: true,
-                Muscularity: true
-            });
-
-            setAnalysisResult({
-                balance: balanceScore,
-                feedback: balanceScore > 80
-                    ? "Excellent structural balance. High skeletal alignment noted."
-                    : "Minor lateral shift detected in the pelvic-girdle. Focus on unilateral stabilization.",
-                points: [
-                    "Bilateral Delt Elevation: Correct",
-                    `Upper Torso Symmetry: ${balanceScore}%`,
-                    "Centerline Deviation: 2.1mm",
-                    "Pelvic Alignment: Adjusted"
-                ]
-            });
-            setShowOverlay(true);
-        }, 2500);
-    };
-
     const handleReviewProgress = () => {
-        if (!analysisResult) {
-            toast.error("DATA VERIFICATION REQUIRED", {
-                description: "Judicial Review cannot proceed without analytical proof. Perform a Judge's Eye Scan first.",
-                className: "bg-[#050505] border border-red-500/50 text-red-500 font-sans",
-            });
-            return;
-        }
-
         const currentTasks = phaseDetails?.tasks || [];
         const completedCount = currentTasks.filter(task => checklist[task.id]).length;
         const totalCount = currentTasks.length;
@@ -334,8 +274,7 @@ export default function RoadToICN() {
                         unlockedPhases={unlockedPhases}
                         onPhaseChange={(phase) => {
                             setCurrentPhase(phase);
-                            setAnalysisResult(null);
-                        }}
+                                            }}
                         onReadMore={() => setShowPhaseInfo(true)}
                     />
                 </div>
@@ -349,38 +288,14 @@ export default function RoadToICN() {
                                     <ShieldCheck className="w-5 h-5 text-blue-400" />
                                     Judge's Scorecard
                                 </h3>
-                                <div className={`px-3 py-1 rounded-full border text-[10px] font-black tracking-widest uppercase flex items-center gap-2 transition-colors duration-500 ${isScanning
-                                    ? 'bg-yellow-500/10 border-yellow-500/30 text-yellow-500'
-                                    : 'bg-green-500/10 border-green-500/30 text-green-500'}`}>
-                                    <div className={`w-1.5 h-1.5 rounded-full ${isScanning ? 'bg-yellow-500 animate-pulse' : 'bg-green-500'}`} />
-                                    {isScanning ? 'Analyzing' : 'Live Mode'}
+                                <div className={`px-3 py-1 rounded-full border text-[10px] font-black tracking-widest uppercase flex items-center gap-2 transition-colors duration-500 bg-green-500/10 border-green-500/30 text-green-500`}>
+                                    <div className={`w-1.5 h-1.5 rounded-full bg-green-500`} />
+                                    Self-scored
                                 </div>
                             </div>
 
                             <div className="relative">
-                                <ICN_RadarChart data={isScanning ? {
-                                    Symmetry: scores.Symmetry + (Math.random() * 5 - 2.5),
-                                    Conditioning: scores.Conditioning + (Math.random() * 5 - 2.5),
-                                    Muscularity: scores.Muscularity + (Math.random() * 5 - 2.5),
-                                    Presence: scores.Presence
-                                } : scores} />
-                                {isScanning && (
-                                    <div className="absolute inset-0 flex items-center justify-center bg-black/20 backdrop-blur-[1px] rounded-2xl">
-                                        <div className="flex flex-col items-center gap-2">
-                                            <div className="flex gap-1">
-                                                {[1, 2, 3].map(i => (
-                                                    <motion.div
-                                                        key={i}
-                                                        animate={{ height: [4, 12, 4] }}
-                                                        transition={{ duration: 0.5, repeat: Infinity, delay: i * 0.1 }}
-                                                        className="w-1 bg-gold rounded-full"
-                                                    />
-                                                ))}
-                                            </div>
-                                            <span className="text-[8px] font-black text-gold uppercase tracking-[0.2em] animate-pulse">Syncing Telemetry</span>
-                                        </div>
-                                    </div>
-                                )}
+                                <ICN_RadarChart data={scores} />
                             </div>
 
                             <div className="mt-12 space-y-8">
@@ -389,16 +304,6 @@ export default function RoadToICN() {
                                     <div className="flex justify-between text-xs font-bold uppercase tracking-widest">
                                         <div className="flex items-center gap-2">
                                             <span>Structural Symmetry</span>
-                                            {aiUpdated.Symmetry && (
-                                                <motion.span
-                                                    initial={{ opacity: 0, scale: 0.8 }}
-                                                    animate={{ opacity: 1, scale: 1 }}
-                                                    className="text-[8px] px-1.5 py-0.5 bg-gold/20 text-gold border border-gold/30 rounded flex items-center gap-1"
-                                                >
-                                                    <Sparkles className="w-2 h-2" />
-                                                    AI Scanned
-                                                </motion.span>
-                                            )}
                                         </div>
                                         <span className="text-gold"><CountUp value={scores.Symmetry} duration={1} />%</span>
                                     </div>
@@ -416,16 +321,6 @@ export default function RoadToICN() {
                                     <div className="flex justify-between text-xs font-bold uppercase tracking-widest">
                                         <div className="flex items-center gap-2">
                                             <span>Muscle Conditioning</span>
-                                            {aiUpdated.Conditioning && (
-                                                <motion.span
-                                                    initial={{ opacity: 0, scale: 0.8 }}
-                                                    animate={{ opacity: 1, scale: 1 }}
-                                                    className="text-[8px] px-1.5 py-0.5 bg-gold/20 text-gold border border-gold/30 rounded flex items-center gap-1"
-                                                >
-                                                    <Sparkles className="w-2 h-2" />
-                                                    AI Scanned
-                                                </motion.span>
-                                            )}
                                         </div>
                                         <span className="text-gold"><CountUp value={scores.Conditioning} duration={1} />%</span>
                                     </div>
@@ -447,16 +342,6 @@ export default function RoadToICN() {
                                     <div className="flex justify-between text-xs font-bold uppercase tracking-widest">
                                         <div className="flex items-center gap-2">
                                             <span>Muscularity</span>
-                                            {aiUpdated.Muscularity && (
-                                                <motion.span
-                                                    initial={{ opacity: 0, scale: 0.8 }}
-                                                    animate={{ opacity: 1, scale: 1 }}
-                                                    className="text-[8px] px-1.5 py-0.5 bg-gold/20 text-gold border border-gold/30 rounded flex items-center gap-1"
-                                                >
-                                                    <Sparkles className="w-2 h-2" />
-                                                    AI Scanned
-                                                </motion.span>
-                                            )}
                                         </div>
                                         <span className="text-gold"><CountUp value={scores.Muscularity} duration={1} />%</span>
                                     </div>
@@ -530,24 +415,11 @@ export default function RoadToICN() {
                             <div className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-black/40 border-2 border-dashed border-white/5 flex items-center justify-center group">
                                 {previewImage ? (
                                     <>
-                                        <img src={previewImage} className={`w-full h-full object-cover transition-all duration-700 ${isScanning ? 'blur-[2px] opacity-40' : ''}`} alt="Check Pose" />
+                                        <img src={previewImage} className={`w-full h-full object-cover transition-all duration-700 `} alt="Check Pose" />
                                         {showOverlay && <X_Frame_Overlay opacity={0.6} />}
 
                                         {/* Scanning Animation */}
-                                        {isScanning && (
-                                            <motion.div
-                                                initial={{ top: "0%" }}
-                                                animate={{ top: "100%" }}
-                                                transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
-                                                className="absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-gold to-transparent shadow-[0_0_15px_rgba(212,175,55,1)] z-20"
-                                            />
-                                        )}
 
-                                        {isScanning && (
-                                            <div className="absolute inset-0 bg-gold/5 flex items-center justify-center">
-                                                <div className="text-[10px] font-black text-gold uppercase tracking-[0.3em] animate-pulse">Analyzing Structure...</div>
-                                            </div>
-                                        )}
                                     </>
                                 ) : (
                                     <div className="text-center p-8 opacity-20 group-hover:opacity-40 transition-opacity">
@@ -559,52 +431,22 @@ export default function RoadToICN() {
 
                             <div className="mt-8 flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5">
                                 <div className="flex flex-col">
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">{isScanning ? "AI Engine Busy" : "Symmetry Overlay"}</span>
-                                    <span className="text-xs font-bold">{isScanning ? "Processing Pixels..." : "X-Frame Alignment Guide"}</span>
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Symmetry Overlay</span>
+                                    <span className="text-xs font-bold">X-Frame Alignment Guide</span>
                                 </div>
                                 <Button
-                                    onClick={handleScan}
-                                    disabled={!previewImage || isScanning}
+                                    onClick={() => setShowOverlay((shown) => !shown)}
+                                    disabled={!previewImage}
                                     variant={showOverlay ? "default" : "outline"}
                                     className={showOverlay ? "bg-gold text-black hover:bg-gold/80" : "hover:text-gold hover:border-gold/50"}
                                 >
-                                    {isScanning ? (
-                                        <span className="flex items-center gap-2">
-                                            <div className="w-3 h-3 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                                            Scanning
-                                        </span>
-                                    ) : showOverlay ? "Re-Analyze" : "Analyze"}
+                                    {showOverlay ? "Hide Guide" : "Show Guide"}
                                 </Button>
                             </div>
 
-                            {/* Automated Analysis Result */}
-                            <AnimatePresence>
-                                {analysisResult && (
-                                    <motion.div
-                                        initial={{ opacity: 0, y: 10 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        className="mt-6 p-6 rounded-2xl bg-gold/10 border border-gold/20"
-                                    >
-                                        <div className="flex items-center justify-between mb-4">
-                                            <span className="text-[10px] font-black uppercase tracking-widest text-gold">Structural Report</span>
-                                            <div className="text-xs font-bold text-white px-2 py-0.5 bg-gold/20 rounded">Dev: 2.1mm</div>
-                                        </div>
-                                        <div className="space-y-3">
-                                            {analysisResult.points.map((pt, i) => (
-                                                <div key={i} className="flex items-center justify-between text-[11px] font-medium">
-                                                    <span className="text-white/60">{pt.split(':')[0]}</span>
-                                                    <span className="text-white font-bold">{pt.split(':')[1]}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <div className="mt-6 pt-4 border-t border-gold/10">
-                                            <p className="text-xs text-gold font-bold leading-relaxed italic">
-                                                "{analysisResult.feedback}"
-                                            </p>
-                                        </div>
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
+                            <p className="mt-6 text-xs text-white/50 leading-relaxed">
+                                Use the guide to check your alignment, then score yourself with the sliders. Your photo stays on this device and is not analysed.
+                            </p>
                         </div>
                     </div>
 
