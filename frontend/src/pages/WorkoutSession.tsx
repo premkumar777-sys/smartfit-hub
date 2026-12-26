@@ -1040,7 +1040,8 @@ const WorkoutSession = () => {
         workoutsList = [newWorkout, ...workoutsList];
         localStorage.setItem("smartfit_completed_workouts_v1", JSON.stringify(workoutsList));
 
-        toast.success("Workout logged! View it in the Progress page.");
+        const xpEarned = gamification.recordWorkout(parseInt(workout.duration, 10) || 45);
+        toast.success(`Workout logged!${xpEarned ? ` +${xpEarned} XP.` : ""} View it in the Progress page.`);
 
 
         try {

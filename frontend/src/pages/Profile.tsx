@@ -499,7 +499,7 @@ export default function Profile() {
                       This week
                     </h3>
                     <span className="text-xs text-white/50 font-medium">
-                      {gamification.currentStreak} Day Streak 🔥
+                      {gamification.isLoaded ? gamification.currentStreak : "–"} Day Streak 🔥
                     </span>
                   </div>
 
@@ -592,7 +592,7 @@ export default function Profile() {
                       </div>
                       <div>
                         <p className="font-semibold text-sm text-white leading-snug">
-                          {gamification.currentStreak || 1} Day Streak Champion
+                          {gamification.isLoaded ? gamification.currentStreak : "–"} Day Streak Champion
                         </p>
                         <p className="text-xs text-white/50 mt-0.5">
                           Active consistency record

@@ -24,6 +24,7 @@ export type GamificationData = {
     totalWorkouts: number;
     currentStreak: number;
     longestStreak: number;
+    workoutDaysThisWeek: number;
     lastActivityDate: string | null;
     unlockedAchievements: AchievementId[];
     chatSessions: number;
@@ -43,6 +44,7 @@ const defaultData: GamificationData = {
     totalWorkouts: 0,
     currentStreak: 0,
     longestStreak: 0,
+    workoutDaysThisWeek: 0,
     lastActivityDate: null,
     unlockedAchievements: [],
     chatSessions: 0,
@@ -121,9 +123,113 @@ function readStored(key: string): Partial<GamificationData> | null {
     }
 }
 
-function latestDate(a: string | null, b: string | null): string | null {
-    if (!a || !b) return a || b;
-    return new Date(a) > new Date(b) ? a : b;
+// Check for new achievements to unlock
+function checkAchievements(updatedData: GamificationData): AchievementId[] {
+    const newlyUnlocked: AchievementId[] = [];
+
+    // Check workout milestones
+    if (updatedData.totalWorkouts >= 1 && !updatedData.unlockedAchievements.includes("first-workout")) {
+        newlyUnlocked.push("first-workout");
+    }
+    if (updatedData.totalWorkouts >= 10 && !updatedData.unlockedAchievements.includes("workout-10")) {
+        newlyUnlocked.push("workout-10");
+    }
+    if (updatedData.totalWorkouts >= 50 && !updatedData.unlockedAchievements.includes("workout-50")) {
+        newlyUnlocked.push("workout-50");
+    }
+    if (updatedData.totalWorkouts >= 100 && !updatedData.unlockedAchievements.includes("workout-100")) {
+        newlyUnlocked.push("workout-100");
+    }
+
+    // Check streak milestones
+    if (updatedData.currentStreak >= 3 && !updatedData.unlockedAchievements.includes("streak-3")) {
+        newlyUnlocked.push("streak-3");
+    }
+    if (updatedData.currentStreak >= 7 && !updatedData.unlockedAchievements.includes("streak-7")) {
+        newlyUnlocked.push("streak-7");
+    }
+    if (updatedData.currentStreak >= 30 && !updatedData.unlockedAchievements.includes("streak-30")) {
+        newlyUnlocked.push("streak-30");
+    }
+
+    // Check chat sessions
+    if (updatedData.chatSessions >= 5 && !updatedData.unlockedAchievements.includes("chat-starter")) {
+        newlyUnlocked.push("chat-starter");
+    }
+
+    // Check progress logs
+    if (updatedData.progressLogs >= 5 && !updatedData.unlockedAchievements.includes("progress-logger")) {
+        newlyUnlocked.push("progress-logger");
+    }
+
+    return newlyUnlocked;
+}
+
+// Adds any newly earned achievements and their XP
+function withAchievements(data: GamificationData): GamificationData {
+    const earned = checkAchievements(data);
+    if (!earned.length) return data;
+    const bonus = earned.reduce((sum, id) => sum + (ACHIEVEMENTS.find(a => a.id === id)?.xpReward || 0), 0);
+    return {
+        ...data,
+        xp: data.xp + bonus,
+        unlockedAchievements: [...data.unlockedAchievements, ...earned],
+    };
+}
+
+const todayString = () => new Date().toDateString();
+
+// What the server says about today. It counts the days, so nothing else can break a streak.
+type ActiveDay = {
+    streak: number;
+    longest: number;
+    new_day: boolean;
+    workout_days_this_week: number;
+};
+
+async function fetchActiveDay(rpcName: "record_active_day" | "reset_active_days"): Promise<ActiveDay | null> {
+    const { data, error } = await supabase.rpc(rpcName, {
+        p_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    if (error) console.error("Could not record today's activity:", error.message);
+    return error ? null : data;
+}
+
+const activeDayFields = (day: ActiveDay) => ({
+    currentStreak: day.streak,
+    longestStreak: day.longest,
+    workoutDaysThisWeek: day.workout_days_this_week,
+    lastActivityDate: todayString(),
+});
+
+const rewardNewDay = (data: GamificationData, day: ActiveDay): GamificationData =>
+    withAchievements(day.new_day ? { ...data, xp: data.xp + XP_REWARDS.DAILY_LOGIN } : data);
+
+// The app can stay open past midnight, or lose its connection when it starts
+async function refreshActiveDay() {
+    const { userId, isLoaded, canSync, data } = useStore.getState();
+    if (!userId || !isLoaded || document.visibilityState !== "visible") return;
+    if (!canSync) return loadProgress(userId);
+    if (data.lastActivityDate === todayString()) return;
+
+    const day = await fetchActiveDay("record_active_day");
+    if (day && useStore.getState().userId === userId) {
+        setData(prev => rewardNewDay({ ...prev, ...activeDayFields(day) }, day));
+    }
+}
+
+// Visitors have no account, so their streak is counted on the device.
+function guestStreak(prev: GamificationData): Partial<GamificationData> {
+    const today = todayString();
+    if (useStore.getState().userId || prev.lastActivityDate === today) return {};
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const currentStreak = prev.lastActivityDate === yesterday.toDateString() ? prev.currentStreak + 1 : 1;
+    return {
+        currentStreak,
+        longestStreak: Math.max(currentStreak, prev.longestStreak),
+        lastActivityDate: today,
+    };
 }
 
 async function loadProgress(userId: string | null) {
@@ -133,28 +239,32 @@ async function loadProgress(userId: string | null) {
     let stored = readStored(storageKey(userId));
     let data: GamificationData;
     let canSync = false;
+    let day: ActiveDay | null = null;
 
     if (!userId) {
         data = { ...defaultData, ...(stored ?? legacy) };
     } else {
-        const { data: profile, error } = await supabase
-            .from("profiles")
-            .select("xp, streak, total_workouts, chat_sessions, progress_logs, updated_at")
-            .eq("id", userId)
-            .single();
+        const [{ data: profile, error }, activeDay] = await Promise.all([
+            supabase
+                .from("profiles")
+                .select("xp, streak, total_workouts, chat_sessions, progress_logs")
+                .eq("id", userId)
+                .single(),
+            fetchActiveDay("record_active_day"),
+        ]);
 
         // Another account signed in while this one was loading
         if (useStore.getState().userId !== userId) return;
 
         if (profile && !error) {
             canSync = true;
+            day = activeDay;
             // Take over the old shared copy only when it matches this account
             if (!stored && legacy?.xp && legacy.xp === profile.xp) {
                 stored = legacy;
                 localStorage.removeItem(LEGACY_STORAGE_KEY);
             }
             const local = { ...defaultData, ...stored };
-            const profileDate = profile.updated_at ? new Date(profile.updated_at).toDateString() : null;
             data = {
                 ...local,
                 xp: profile.xp ?? local.xp,
@@ -162,15 +272,19 @@ async function loadProgress(userId: string | null) {
                 totalWorkouts: profile.total_workouts ?? local.totalWorkouts,
                 chatSessions: profile.chat_sessions ?? local.chatSessions,
                 progressLogs: profile.progress_logs ?? local.progressLogs,
-                lastActivityDate: latestDate(local.lastActivityDate, profileDate),
+                ...(day && activeDayFields(day)),
             };
         } else {
             console.error("Could not load saved progress:", error?.message);
-            data = { ...defaultData, ...stored };
+            data = { ...defaultData, ...stored, ...(activeDay && activeDayFields(activeDay)) };
         }
     }
 
     useStore.setState({ data, isLoaded: true, canSync });
+    if (day) {
+        const today = day;
+        setData(prev => rewardNewDay(prev, today));
+    }
 }
 
 // Saves run one at a time and always finish with the newest data.
@@ -193,7 +307,6 @@ async function syncProfile() {
                 .update({
                     xp: data.xp,
                     level: getLevelFromXP(data.xp),
-                    streak: data.currentStreak,
                     total_workouts: data.totalWorkouts,
                     chat_sessions: data.chatSessions,
                     progress_logs: data.progressLogs,
@@ -219,6 +332,9 @@ function startStore() {
         // The first change is the load itself, so there is nothing new to save
         if (previous.isLoaded) void syncProfile();
     });
+
+    document.addEventListener("visibilitychange", () => void refreshActiveDay());
+    window.addEventListener("online", () => void refreshActiveDay());
 
     let current: string | null | undefined;
     supabase.auth.onAuthStateChange((_event, session) => {
@@ -252,48 +368,6 @@ export function useGamification() {
     }, []);
 
 
-    // Check for new achievements to unlock
-    const checkAchievements = useCallback((updatedData: GamificationData): AchievementId[] => {
-        const newlyUnlocked: AchievementId[] = [];
-
-        // Check workout milestones
-        if (updatedData.totalWorkouts >= 1 && !updatedData.unlockedAchievements.includes("first-workout")) {
-            newlyUnlocked.push("first-workout");
-        }
-        if (updatedData.totalWorkouts >= 10 && !updatedData.unlockedAchievements.includes("workout-10")) {
-            newlyUnlocked.push("workout-10");
-        }
-        if (updatedData.totalWorkouts >= 50 && !updatedData.unlockedAchievements.includes("workout-50")) {
-            newlyUnlocked.push("workout-50");
-        }
-        if (updatedData.totalWorkouts >= 100 && !updatedData.unlockedAchievements.includes("workout-100")) {
-            newlyUnlocked.push("workout-100");
-        }
-
-        // Check streak milestones
-        if (updatedData.currentStreak >= 3 && !updatedData.unlockedAchievements.includes("streak-3")) {
-            newlyUnlocked.push("streak-3");
-        }
-        if (updatedData.currentStreak >= 7 && !updatedData.unlockedAchievements.includes("streak-7")) {
-            newlyUnlocked.push("streak-7");
-        }
-        if (updatedData.currentStreak >= 30 && !updatedData.unlockedAchievements.includes("streak-30")) {
-            newlyUnlocked.push("streak-30");
-        }
-
-        // Check chat sessions
-        if (updatedData.chatSessions >= 5 && !updatedData.unlockedAchievements.includes("chat-starter")) {
-            newlyUnlocked.push("chat-starter");
-        }
-
-        // Check progress logs
-        if (updatedData.progressLogs >= 5 && !updatedData.unlockedAchievements.includes("progress-logger")) {
-            newlyUnlocked.push("progress-logger");
-        }
-
-        return newlyUnlocked;
-    }, []);
-
     // Award XP for an action
     const awardXP = useCallback((amount: number, reason: string) => {
         setData(prev => {
@@ -309,25 +383,10 @@ export function useGamification() {
 
         const today = new Date().toDateString();
         let earned = 0;
-        const yesterday = new Date(Date.now() - 86400000).toDateString();
 
         setData(prev => {
-            let streakData = {};
-            let currentStreak = prev.currentStreak;
-
-            // Update streak if it's a new day
-            if (prev.lastActivityDate !== today) {
-                if (prev.lastActivityDate === yesterday) {
-                    currentStreak = prev.currentStreak + 1;
-                } else {
-                    currentStreak = 1;
-                }
-                streakData = {
-                    currentStreak,
-                    longestStreak: Math.max(currentStreak, prev.longestStreak),
-                    lastActivityDate: today,
-                };
-            }
+            const streakData = guestStreak(prev);
+            const currentStreak = streakData.currentStreak ?? prev.currentStreak;
 
             const isAlreadyWorkoutToday = prev.lastWorkoutDate === today;
             const newWorkouts = prev.totalWorkouts + 1;
@@ -339,28 +398,18 @@ export function useGamification() {
                 ...prev,
                 ...streakData,
                 totalWorkouts: newWorkouts,
+                workoutDaysThisWeek: prev.workoutDaysThisWeek + (isAlreadyWorkoutToday ? 0 : 1),
                 xp: prev.xp + xpToAdd,
                 lastWorkoutDate: today,
             };
 
-            // Check for new achievements
-            const newAchievements = checkAchievements(updatedData);
-            if (newAchievements.length > 0) {
-                const achievementXP = newAchievements.reduce((sum, id) => {
-                    const achievement = ACHIEVEMENTS.find(a => a.id === id);
-                    return sum + (achievement?.xpReward || 0);
-                }, 0);
-
-                updatedData.xp += achievementXP;
-                updatedData.unlockedAchievements = [...prev.unlockedAchievements, ...newAchievements];
-            }
 
             console.log(`[Gamification] Workout recorded. Total: ${newWorkouts}, Streak: ${currentStreak}, XP: ${updatedData.xp}`);
-            return updatedData;
+            return withAchievements(updatedData);
         });
 
         return earned;
-    }, [checkAchievements, logActivity]);
+    }, [logActivity]);
 
     // Gym check-in, once a day. Returns the XP earned.
     const recordGymCheckIn = useCallback((): number => {
@@ -383,74 +432,31 @@ export function useGamification() {
         logActivity('chat');
 
         const today = new Date().toDateString();
-        const yesterday = new Date(Date.now() - 86400000).toDateString();
 
         setData(prev => {
-            let streakData = {};
-            if (prev.lastActivityDate !== today) {
-                let newStreak = prev.currentStreak;
-                if (prev.lastActivityDate === yesterday) {
-                    newStreak = prev.currentStreak + 1;
-                } else {
-                    newStreak = 1;
-                }
-                streakData = {
-                    currentStreak: newStreak,
-                    longestStreak: Math.max(newStreak, prev.longestStreak),
-                    lastActivityDate: today,
-                };
-            }
-
             const newSessions = prev.chatSessions + 1;
 
             const updatedData = {
                 ...prev,
-                ...streakData,
+                ...guestStreak(prev),
                 chatSessions: newSessions,
                 xp: prev.xp + XP_REWARDS.CHAT_SESSION,
             };
 
-            // Check for chat achievement
-            const newAchievements = checkAchievements(updatedData);
-            if (newAchievements.length > 0) {
-                const achievementXP = newAchievements.reduce((sum, id) => {
-                    const achievement = ACHIEVEMENTS.find(a => a.id === id);
-                    return sum + (achievement?.xpReward || 0);
-                }, 0);
-
-                updatedData.xp += achievementXP;
-                updatedData.unlockedAchievements = [...prev.unlockedAchievements, ...newAchievements];
-            }
 
             console.log(`[Gamification] Chat session recorded. Total: ${newSessions}, Streak: ${updatedData.currentStreak}`);
-            return updatedData;
+            return withAchievements(updatedData);
         });
-    }, [checkAchievements, logActivity]);
+    }, [logActivity]);
 
     // Record a progress log
     const recordProgressLog = useCallback(() => {
         logActivity('progress');
 
         const today = new Date().toDateString();
-        const yesterday = new Date(Date.now() - 86400000).toDateString();
         const xpToAdd = data.lastProgressLogDate === today ? 0 : XP_REWARDS.PROGRESS_LOG;
 
         setData(prev => {
-            let streakData = {};
-            if (prev.lastActivityDate !== today) {
-                let newStreak = prev.currentStreak;
-                if (prev.lastActivityDate === yesterday) {
-                    newStreak = prev.currentStreak + 1;
-                } else {
-                    newStreak = 1;
-                }
-                streakData = {
-                    currentStreak: newStreak,
-                    longestStreak: Math.max(newStreak, prev.longestStreak),
-                    lastActivityDate: today,
-                };
-            }
-
             const isAlreadyLoggedToday = prev.lastProgressLogDate === today;
             const newLogs = prev.progressLogs + 1;
 
@@ -459,82 +465,32 @@ export function useGamification() {
 
             const updatedData = {
                 ...prev,
-                ...streakData,
+                ...guestStreak(prev),
                 progressLogs: newLogs,
                 xp: prev.xp + safeXpToAdd,
                 lastProgressLogDate: today,
             };
 
-            // Check for progress achievement
-            const newAchievements = checkAchievements(updatedData);
-            if (newAchievements.length > 0) {
-                const achievementXP = newAchievements.reduce((sum, id) => {
-                    const achievement = ACHIEVEMENTS.find(a => a.id === id);
-                    return sum + (achievement?.xpReward || 0);
-                }, 0);
-
-                updatedData.xp += achievementXP;
-                updatedData.unlockedAchievements = [...prev.unlockedAchievements, ...newAchievements];
-            }
 
             if (safeXpToAdd > 0) {
                 console.log(`[Gamification] Progress log recorded. XP awarded: ${safeXpToAdd}. Total XP: ${updatedData.xp}`);
             } else {
                 console.log(`[Gamification] Progress log recorded. Daily XP limit reached.`);
             }
-            return updatedData;
+            return withAchievements(updatedData);
         });
 
         return xpToAdd;
-    }, [checkAchievements, logActivity, data.lastProgressLogDate]);
+    }, [logActivity, data.lastProgressLogDate]);
 
-    // Record daily login
+    // A visitor's first open of the day. For accounts the server counts the days.
     const recordDailyLogin = useCallback(() => {
-        const today = new Date().toDateString();
-        const yesterday = new Date(Date.now() - 86400000).toDateString();
-
         setData(prev => {
-            if (prev.lastActivityDate === today && prev.currentStreak > 0) return prev;
-
-            let newStreak = prev.currentStreak;
-
-            if (prev.lastActivityDate === yesterday) {
-                // Consecutive day - increase streak
-                newStreak = prev.currentStreak + 1;
-            } else if (!prev.lastActivityDate) {
-                // If lastActivityDate is null (new device or cleared localStorage),
-                // but there's an existing streak from Supabase, preserve it.
-                // Otherwise start a new streak at 1.
-                newStreak = prev.currentStreak > 0 ? prev.currentStreak : 1;
-            } else {
-                // Streak broken - reset to 1
-                newStreak = 1;
-            }
-
-            const updatedData = {
-                ...prev,
-                currentStreak: newStreak,
-                longestStreak: Math.max(newStreak, prev.longestStreak),
-                xp: prev.xp + XP_REWARDS.DAILY_LOGIN,
-                lastActivityDate: today,
-            };
-
-            // Check for achievements (like "On Fire", "Week Warrior")
-            const newAchievements = checkAchievements(updatedData);
-            if (newAchievements.length > 0) {
-                const achievementXP = newAchievements.reduce((sum, id) => {
-                    const achievement = ACHIEVEMENTS.find(a => a.id === id);
-                    return sum + (achievement?.xpReward || 0);
-                }, 0);
-
-                updatedData.xp += achievementXP;
-                updatedData.unlockedAchievements = [...prev.unlockedAchievements, ...newAchievements];
-            }
-
-            console.log(`[Gamification] Daily login recorded. Streak: ${newStreak}, XP awarded: ${XP_REWARDS.DAILY_LOGIN}`);
-            return updatedData;
+            const streak = guestStreak(prev);
+            if (!streak.lastActivityDate) return prev;
+            return withAchievements({ ...prev, ...streak, xp: prev.xp + XP_REWARDS.DAILY_LOGIN });
         });
-    }, [checkAchievements]);
+    }, []);
 
     // Handle daily login XP award
     useEffect(() => {
@@ -565,7 +521,8 @@ export function useGamification() {
 
     // Reset all data. The store saves the change.
     const resetData = useCallback(async () => {
-        setData(defaultData);
+        const day = useStore.getState().userId ? await fetchActiveDay("reset_active_days") : null;
+        setData({ ...defaultData, ...(day && activeDayFields(day)) });
     }, []);
 
     // Get current level
@@ -583,6 +540,7 @@ export function useGamification() {
         hasCheckedInToday: data.lastCheckInDate === new Date().toDateString(),
         currentStreak: data.currentStreak,
         longestStreak: data.longestStreak,
+        workoutDaysThisWeek: data.workoutDaysThisWeek,
         totalWorkouts: data.totalWorkouts,
         chatSessions: data.chatSessions,
         progressLogs: data.progressLogs,

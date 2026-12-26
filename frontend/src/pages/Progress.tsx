@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Progress as ProgressBar } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
+import { localDateKey } from "@/lib/date";
 import { toast } from "sonner";
 import {
   Loader2, Trash2, TrendingUp, TrendingDown, Target, Scale,
@@ -285,7 +286,7 @@ export default function Progress() {
     const w = parseFloat(weight);
     if (!w) return;
 
-    const dateStr = new Date().toISOString().slice(0, 10);
+    const dateStr = localDateKey();
     const currentNotes = notes; // Capture before clearing
 
     const entry: ProgressLog = {
@@ -369,7 +370,7 @@ export default function Progress() {
     }
 
     const entry: BodyMeasurements = {
-      date: new Date().toISOString().slice(0, 10),
+      date: localDateKey(),
       ...newMeasurement,
     };
 
@@ -397,7 +398,7 @@ export default function Progress() {
       targetWeight: target,
       targetDate: newGoal.targetDate,
       startWeight: stats.latest,
-      startDate: new Date().toISOString().slice(0, 10),
+      startDate: localDateKey(),
     };
 
     setGoal(goalData);
@@ -416,8 +417,8 @@ export default function Progress() {
       return updated;
     });
 
-    toast.success("Workout logged successfully!");
-
+    const xpEarned = gamification.recordWorkout(parseInt(workout.duration, 10) || 45);
+    toast.success(xpEarned ? `Workout logged! +${xpEarned} XP` : "Workout logged successfully!");
 
     if (userId) {
       try {
@@ -794,7 +795,7 @@ export default function Progress() {
                       type="date"
                       value={newGoal.targetDate}
                       onChange={(e) => setNewGoal(p => ({ ...p, targetDate: e.target.value }))}
-                      min={new Date().toISOString().slice(0, 10)}
+                      min={localDateKey()}
                     />
                   </div>
                   <Button onClick={saveGoal} variant="hero" className="w-full">
@@ -1271,7 +1272,7 @@ function ProgressOverview({
               ))}
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8E9BAE]">
-              <span>{data.workoutStreak}-day current streak</span>
+              <span>{data.workoutStreak}-day workout streak</span>
               <span>Active-day frequency: {data.monthDays ? Math.round((data.activeDays / data.monthDays) * 100) : 0}% of calendar days</span>
             </div>
             <p className="mt-2 text-xs text-[#8E9BAE]/70">Frequency uses calendar days, not planned training days; no schedule is stored for this account.</p>
@@ -1600,8 +1601,8 @@ function calcStreak(sorted: ProgressLog[]) {
   if (!uniqueDates.length) return 0;
 
   let streak = 0;
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const today = localDateKey();
+  const yesterday = localDateKey(new Date(Date.now() - 86400000));
 
   // If the last entry isn't today or yesterday, the streak is broken
   const latestDate = uniqueDates[0];

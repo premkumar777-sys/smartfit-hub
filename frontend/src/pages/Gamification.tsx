@@ -60,10 +60,9 @@ export default function Gamification() {
     const fetchLeaderboard = useCallback(async () => {
         setIsLoadingLeaderboard(true);
         try {
-            const { data: { session } } = await supabase.auth.getSession();
             const { data, error } = await supabase
                 .from("leaderboard" as any)
-                .select("id, username, xp, level, streak, avatar_emoji")
+                .select("name, xp, level, streak, avatar_emoji, is_me")
                 .order("xp", { ascending: false })
                 .limit(10);
 
@@ -72,12 +71,12 @@ export default function Gamification() {
             if (data) {
                 const formattedData = data.map((profile: any, index: number) => ({
                     rank: index + 1,
-                    name: profile.username || "Anonymous Hero",
+                    name: profile.name,
                     xp: profile.xp || 0,
                     level: profile.level || 1,
                     streak: profile.streak || 0,
                     avatar: profile.avatar_emoji || "👤",
-                    isCurrentUser: session?.user?.id === profile.id
+                    isCurrentUser: profile.is_me
                 }));
                 setLeaderboard(formattedData);
             }

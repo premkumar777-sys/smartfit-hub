@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { localDateKey } from "@/lib/date";
 
 export const VAPID_PUBLIC_KEY =
   import.meta.env.VITE_VAPID_PUBLIC_KEY ||
@@ -256,7 +257,7 @@ export function initLocalNotificationScheduler(name: string = "Athlete") {
     const currentMin = String(now.getMinutes()).padStart(2, "0");
     const currentTimeStr = `${currentHour}:${currentMin}`;
 
-    const todayDateKey = now.toISOString().slice(0, 10);
+    const todayDateKey = localDateKey(now);
     const lastFiredKey = `smartfit_last_reminder_date`;
 
     if (currentTimeStr === preferredTime) {
